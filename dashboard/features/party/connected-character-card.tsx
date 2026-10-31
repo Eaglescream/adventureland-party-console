@@ -15,6 +15,7 @@ import { GoldTargetControl } from './gold-target-control';
 import { MerchantCardControls } from './merchant-card-controls';
 import { Meter } from './meter';
 import { MonsterFocusPicker } from './monster-focus-picker';
+import { rankMonsters, type PartyMember } from '@/lib/xp-rank';
 import { RestockControls } from './restock-controls';
 import { CharacterStatsTrigger } from './character-stats-trigger';
 import type { CharacterCardModel, InventoryModel } from './character-card-model';
@@ -116,6 +117,14 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
     ),
     [routingFormation, name, findMonsterFor],
   );
+  // Beste XP/h-Ziele aus den Live-Werten der verbundenen Kaempfer (Stufe, Angriff, Rate, HP, Ruestung). Merchant/ohne Werte zaehlt nicht.
+  const xpSuggestions = useMemo(() => {
+    const party: PartyMember[] = Object.values(state.characters || {})
+      .filter(c => c && c.attack && c.frequency && c.max_hp && !['merchant'].includes(c.ctype))
+      .map(c => ({ name: c.name, ctype: c.ctype, level: c.level, attack: c.attack!, frequency: c.frequency!, maxHp: c.max_hp, armor: c.armor || 0, resistance: c.resistance || 0 }));
+    return state.bestiaryCatalog ? rankMonsters(state.bestiaryCatalog, party, 8) : [];
+  }, [state.characters, state.bestiaryCatalog]);
+  const onUseSuggestion = useCallback(async (id: string) => { await setFocus(name, [id]); await findMonsterFor(name, [id]); }, [setFocus, findMonsterFor, name]);
   const onMonsterFocusChange = useCallback((focus: string[]) => setFocus(name, focus), [setFocus, name]);
   const onMonsterPriorityChange = useCallback(
     (priorities: Record<string, number>) => setFocus(name, monsterFocusSelected, priorities),
@@ -465,6 +474,8 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
           <div className="flex items-center gap-2">
             <MonsterFocusPicker
               renderRouteButton={renderMonsterRouteButton}
+              suggestions={xpSuggestions}
+              onUseSuggestion={onUseSuggestion}
               monsters={monsters}
               selected={monsterFocusSelected}
               onChange={onMonsterFocusChange}

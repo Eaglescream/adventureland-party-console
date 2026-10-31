@@ -8,6 +8,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { MonsterChoice } from "./monster-choice";
 import { Sprite } from "./sprite";
 import { SpriteCrop } from "./sprite-crop";
+import type { RankedMonster } from "@/lib/xp-rank";
 
 export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   monsters,
@@ -16,6 +17,8 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   priorities,
   onPriorityChange,
   renderRouteButton,
+  suggestions,
+  onUseSuggestion,
 }: {
   monsters: MonsterChoice[];
   selected: string[];
@@ -23,6 +26,9 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   priorities: Record<string, number>;
   onPriorityChange: (priorities: Record<string, number>) => void;
   renderRouteButton?: (selected: string[]) => ReactNode;
+  /** Berechnete beste XP/h-Ziele (Schaetzung); "Use" setzt den Fokus und schickt die Gruppe dorthin. */
+  suggestions?: RankedMonster[];
+  onUseSuggestion?: (id: string) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -160,6 +166,24 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
           align="end"
           className="w-80 border border-emerald-800 bg-[#091614] p-2 text-emerald-50"
         >
+          {suggestions?.length ? (
+            <div className="mb-2 rounded border border-emerald-700/70 bg-black/30 p-2">
+              <p className="mb-1 font-mono text-[10px] uppercase text-emerald-300">Best XP/h (estimate, calibrated on a croc run)</p>
+              {suggestions.slice(0, 5).map((r, i) => (
+                <div key={r.id} className="flex items-center gap-2 py-1 text-xs">
+                  <span className="w-4 text-emerald-100/50">{i + 1}</span>
+                  <span className="min-w-0 flex-1 truncate" title={`${r.name} on ${r.mapName || r.map}: ${r.spawns} spawns, ${r.killsPerMin.toFixed(1)} kills/min, ${r.ttk.toFixed(1)} s per kill, danger ${r.danger.toFixed(1)} %/s. ${r.notes.join("; ")}`}>
+                    {r.name} <span className="text-emerald-100/45">· {r.mapName || r.map}</span>
+                  </span>
+                  <span className="font-mono text-emerald-200">{(r.xpPerHour / 1e6).toFixed(1)}M</span>
+                  <span className={r.verdict === "ok" ? "text-emerald-400" : r.verdict === "risky" ? "text-amber-300" : "text-rose-400"}>{r.verdict === "ok" ? "safe" : r.verdict === "risky" ? "risky" : "too hard"}</span>
+                  <Button type="button" size="sm" variant="outline" disabled={r.verdict === "too-hard"}
+                    className="h-6 border-emerald-700 bg-[#07100f] px-2 text-[11px] text-emerald-50 hover:bg-emerald-950"
+                    onClick={() => { setSelectionDraft([r.id]); void onUseSuggestion?.(r.id); setOpen(false); }}>Use</Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}

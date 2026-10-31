@@ -20,3 +20,4 @@ secrets/
 /test-state
 /test-rotation
 *.writer.lock
+data/
