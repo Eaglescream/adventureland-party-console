@@ -23,6 +23,8 @@ export interface Options {
   dashboardPort: number;
   apiPort?: number;
   publicUrl?: string;
+  /** Eagle-Erweiterungen (z. B. /eagle/xp-auto); true = Anfrage bearbeitet. */
+  eagle?(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
 export const loaderCode = steamBootstrap;
 async function steamLoader(options: Options, input: Record<string, unknown>) {

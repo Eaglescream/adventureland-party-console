@@ -62,6 +62,7 @@ export function gateway(options: Options) {
         ? authorizeSteam(req, res, url, match, options)
         : await authorizeBrowser(req, res, url, options);
       if (permitted) {
+        if (options.eagle && url.pathname.startsWith('/eagle/') && await options.eagle(req, res, url.pathname)) return;
         await forward(req, res, url, match, options);
       }
     } catch (error) {

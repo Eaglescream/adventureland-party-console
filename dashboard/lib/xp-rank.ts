@@ -10,7 +10,12 @@
 //    des gleichen Modells, KEINE Messung.
 //  - Gefahr = eingehender Schaden auf den Tank (hoechste max_hp) je Sekunde in % seiner HP, mit bis zu 3 gleichzeitigen Angreifern.
 //    ok <= 2 %/s, riskant <= 4 %/s, darueber zu hart. Schwellen aus dem Betrieb: croc (1,2 %/s) lief ohne Abbruch, gscorpion (4,9 %/s) nicht.
-import type { BestiaryMonster } from "@/features/party/bestiary-monster";
+/** Minimale Struktur, die BestiaryMonster erfuellt (haelt dieses Modul frei von Dashboard-Abhaengigkeiten, damit tools/ es nutzen kann). */
+export interface BestiaryLike {
+  id: string; name: string; hp: number; attack: number; xp: number;
+  definition?: Record<string, unknown>;
+  spawnRecords?: { map: string; mapName?: string; x?: number; y?: number; count?: number; restrictions?: string[] }[];
+}
 
 export interface PartyMember { name: string; ctype: string; level: number; attack: number; frequency: number; maxHp: number; armor: number; resistance: number }
 export type Verdict = "ok" | "risky" | "too-hard";
@@ -57,7 +62,7 @@ export const XPK = REF_XP_PER_HOUR / rawXpPerHour(REF_CROC, REF_PARTY, 6).xph;
 
 function num(x: unknown, d = 0): number { return typeof x === "number" && Number.isFinite(x) ? x : d; }
 
-export function rankMonsters(monsters: BestiaryMonster[], party: PartyMember[], limit = 8): RankedMonster[] {
+export function rankMonsters(monsters: BestiaryLike[], party: PartyMember[], limit = 8): RankedMonster[] {
   const active = party.filter(m => m.attack > 0 && m.frequency > 0);
   if (!active.length) return [];
   const tank = active.slice().sort((a, b) => b.maxHp - a.maxHp)[0];

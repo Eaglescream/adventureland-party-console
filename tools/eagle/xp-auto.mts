@@ -25,7 +25,8 @@ const log = (evt: string, extra: Record<string, unknown> = {}) => {
   appendFileSync(LOG, JSON.stringify(row) + "\n");
   console.log(row.t.slice(11, 19), evt, JSON.stringify(extra).slice(0, 400));
 };
-const HEADERS = { "Content-Type": "application/json", Origin: BASE.replace("127.0.0.1", "localhost"), Host: new URL(BASE).host.replace("127.0.0.1", "localhost") };
+// Origin = die Adresse, unter der wir die Konsole ansprechen (Same-Origin-Regel des Gateways, wie beim Dashboard).
+const HEADERS = { "Content-Type": "application/json", Origin: new URL(BASE).origin };
 async function get(p: string) { const r = await fetch(BASE + "/party-api" + p); if (!r.ok) throw new Error(p + " " + r.status); return r.json() as Promise<any>; }
 async function post(p: string, body: unknown) {
   const r = await fetch(BASE + "/party-api" + p, { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
@@ -58,7 +59,22 @@ async function cycle() {
   const currentId: string | undefined = (s.monsterFocus || [])[0];
   const cur = ranked.find(r => r.id === currentId);
   const top3 = okSet.slice(0, 3).map(r => ({ id: r.id, xph: +(r.xpPerHour / 1e6).toFixed(1), v: r.verdict, danger: +r.danger.toFixed(1) }));
+  // Steht die Gruppe ueberhaupt dort, wo das Fokusziel spawnt? Der Fokus allein bewegt niemanden: ohne Reise stehen sie
+  // nach einem Ziel-/Gebietswechsel oder einem Recovery oft in einem Gebiet ohne das Zielmonster und laufen leer.
+  const recsOf = (id: string) => ((s.bestiaryCatalog || []).find((m: any) => m.id === id)?.spawnRecords || []).filter((r: any) => !r.restrictions?.length && r.boundary);
+  const inside = (id: string, margin = 120) => recsOf(id).some((r: any) => r.map === lead.map && lead.x >= r.boundary[0] - margin && lead.x <= r.boundary[2] + margin && lead.y >= r.boundary[1] - margin && lead.y <= r.boundary[3] + margin);
+  const idleS = lead.combat?.lastAttackAt ? (Date.now() - lead.combat.lastAttackAt) / 1000 : null;
+  const misplaced = !!currentId && !inside(currentId);
   const sinceSwitch = (Date.now() - lastSwitch) / 1000;
+  if (misplaced && best.id === currentId && (!lastSwitch || sinceSwitch > 300)) {
+    log("relocate", { why: "Gruppe steht nicht im Spawngebiet des Fokusziels", id: currentId, at: { map: lead.map, x: Math.round(lead.x), y: Math.round(lead.y) }, idle_s: idleS === null ? null : Math.round(idleS), competition: lead.farmCompetition?.monsters });
+    if (!APPLY) return;
+    const rec0 = recsOf(currentId).sort((a: any, b: any) => (b.count || 0) - (a.count || 0))[0];
+    const location0 = { id: `${rec0.map}:${rec0.x},${rec0.y}`, map: rec0.map, mapName: rec0.mapName, x: rec0.x, y: rec0.y, boundary: rec0.boundary, polygon: rec0.polygon, monsterIds: [currentId] };
+    await post("/command", { character: leader, type: "party-monster-travel", location: location0, farmingMonsterIds: [currentId], label: `XP optimized: back to ${currentId} in ${rec0.mapName || rec0.map}` });
+    lastSwitch = Date.now();
+    return log("applied", { leader, to: currentId, relocate: true });
+  }
   const better = !cur || cur.verdict === "too-hard" || best.xpPerHour >= cur.xpPerHour * GAIN;
   if (best.id === currentId || !better) return log("stay", { current: currentId, current_xph: cur ? +(cur.xpPerHour / 1e6).toFixed(1) : null, top3 });
   if (lastSwitch && sinceSwitch < COOLDOWN_S) return log("hold", { why: "Abkühlzeit", seit_s: Math.round(sinceSwitch), wanted: best.id, top3 });
@@ -74,8 +90,25 @@ async function cycle() {
 }
 
 log("start", { base: BASE, interval_s: INTERVAL_S, gain: GAIN, cooldown_s: COOLDOWN_S, allow_risky: ALLOW_RISKY });
+// Zielwahl alle INTERVAL_S; dazwischen alle WATCH_S ein Leerlauf-Waechter: steht der Anfuehrer laenger als IDLE_S ohne Angriff
+// (und ist nicht beschaeftigt), kommt die Gruppe sofort ins Spawngebiet des Fokusziels zurueck.
+const WATCH_S = Number(arg("watch", "30")), IDLE_S = Number(arg("idle", "150"));
+let lastCycle = 0, lastRelocate = 0;
+async function watchdog() {
+  const s = await get("/state");
+  const leader: string | null = s.leader, lead = leader ? s.characters?.[leader] : null;
+  if (!lead || lead.rip || s.eventReturn || s.activeConvoy || s.monsterHunt || lead.activeEvent || lead.dungeon?.cave) return;
+  const idle = lead.combat?.lastAttackAt ? (Date.now() - lead.combat.lastAttackAt) / 1000 : null;
+  if (idle === null || idle < IDLE_S || Date.now() - lastRelocate < 300000) return;
+  lastCycle = 0; // Zielwahl sofort neu rechnen; sie holt die Gruppe bei Bedarf zurueck
+  lastRelocate = Date.now();
+  log("idle", { idle_s: Math.round(idle), map: lead.map, x: Math.round(lead.x), y: Math.round(lead.y) });
+}
 for (;;) {
-  try { await cycle(); } catch (e) { log("error", { error: String((e as Error).message || e) }); }
+  try {
+    await watchdog();
+    if (Date.now() - lastCycle >= INTERVAL_S * 1000) { lastCycle = Date.now(); await cycle(); }
+  } catch (e) { log("error", { error: String((e as Error).message || e) }); }
   if (ONCE) break;
-  await new Promise(r => setTimeout(r, INTERVAL_S * 1000));
+  await new Promise(r => setTimeout(r, WATCH_S * 1000));
 }
