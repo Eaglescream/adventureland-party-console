@@ -18,6 +18,7 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   onPriorityChange,
   renderRouteButton,
   suggestions,
+  suggestionsInfo,
   onUseSuggestion,
 }: {
   monsters: MonsterChoice[];
@@ -28,6 +29,7 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   renderRouteButton?: (selected: string[]) => ReactNode;
   /** Berechnete beste XP/h-Ziele (Schaetzung); "Use" setzt den Fokus und schickt die Gruppe dorthin. */
   suggestions?: RankedMonster[];
+  suggestionsInfo?: string;
   onUseSuggestion?: (id: string) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -183,6 +185,8 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
                 </div>
               ))}
             </div>
+          ) : suggestionsInfo ? (
+            <p className="mb-2 rounded border border-amber-700/60 bg-black/30 p-2 text-xs text-amber-200">Best XP/h: no data yet ({suggestionsInfo})</p>
           ) : null}
           <Input
             value={search}

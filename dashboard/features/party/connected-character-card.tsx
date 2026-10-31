@@ -118,12 +118,26 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
     [routingFormation, name, findMonsterFor],
   );
   // Beste XP/h-Ziele aus den Live-Werten der verbundenen Kaempfer (Stufe, Angriff, Rate, HP, Ruestung). Merchant/ohne Werte zaehlt nicht.
-  const xpSuggestions = useMemo(() => {
-    const party: PartyMember[] = Object.values(state.characters || {})
-      .filter(c => c && c.attack && c.frequency && c.max_hp && !['merchant'].includes(c.ctype))
-      .map(c => ({ name: c.name, ctype: c.ctype, level: c.level, attack: c.attack!, frequency: c.frequency!, maxHp: c.max_hp, armor: c.armor || 0, resistance: c.resistance || 0 }));
-    return state.bestiaryCatalog ? rankMonsters(state.bestiaryCatalog, party, 8) : [];
-  }, [state.characters, state.bestiaryCatalog]);
+  const xpFighters = useMemo(() => {
+    // Kampfwerte stehen je Charakter in state.characters, HP und Ruestung zusaetzlich in characterSnapshots.
+    // Beides zusammenfuehren; der Merchant zaehlt nicht mit.
+    const chars = (state.characters || {}) as Record<string, Partial<Char>>;
+    const snaps = ((state as { characterSnapshots?: Record<string, Partial<Char>> }).characterSnapshots) || {};
+    const party: PartyMember[] = [];
+    for (const name of new Set([...Object.keys(chars), ...Object.keys(snaps)])) {
+      const c = { ...snaps[name], ...chars[name] } as Partial<Char>;
+      if (!c || c.ctype === 'merchant') continue;
+      const attack = c.attack, frequency = c.frequency, maxHp = (c as { max_hp?: number }).max_hp;
+      if (!attack || !frequency || !maxHp) continue;
+      party.push({ name: name, ctype: c.ctype || 'warrior', level: c.level || 1, attack, frequency, maxHp, armor: c.armor || 0, resistance: c.resistance || 0 });
+    }
+    return party;
+  }, [state.characters, (state as { characterSnapshots?: unknown }).characterSnapshots]);
+  const xpInfo = `fighters ${xpFighters.length}, catalog ${state.bestiaryCatalog?.length ?? 'none'}`;
+  const xpSuggestions = useMemo(
+    () => (state.bestiaryCatalog ? rankMonsters(state.bestiaryCatalog, xpFighters, 8) : []),
+    [state.bestiaryCatalog, xpFighters],
+  );
   const onUseSuggestion = useCallback(async (id: string) => { await setFocus(name, [id]); await findMonsterFor(name, [id]); }, [setFocus, findMonsterFor, name]);
   const onMonsterFocusChange = useCallback((focus: string[]) => setFocus(name, focus), [setFocus, name]);
   const onMonsterPriorityChange = useCallback(
@@ -475,6 +489,7 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
             <MonsterFocusPicker
               renderRouteButton={renderMonsterRouteButton}
               suggestions={xpSuggestions}
+              suggestionsInfo={xpInfo}
               onUseSuggestion={onUseSuggestion}
               monsters={monsters}
               selected={monsterFocusSelected}
