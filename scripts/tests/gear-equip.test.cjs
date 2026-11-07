@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {planEquips,safeToEquip}=require('../../runtime/gear-plan/equip.ts');
+const {planEquips,safeToEquip,betterThanWorn}=require('../../runtime/gear-plan/equip.ts');
 const row=(character,slot,where,name='coat',level=9,count=1)=>({character,slot,status:'have',item:name,level,stock:{name,level,count,where}});
 test('Teil im eigenen Inventar wird angelegt, Teil in der Bank nur als Hinweis geholt',()=>{
  const a=planEquips([row('R','chest','R'),row('R','pants','Bank:items0','pants')]);
@@ -30,9 +30,9 @@ test('Leerer Slot: Uebergangsteil wird angelegt bzw. geholt, auch wenn es nicht 
  assert.deepEqual(planEquips([{...base,interim:{name:'intearring',level:2,count:1,where:'EagleSell'}}]).map(x=>x.kind),['fetch']);
  assert.equal(planEquips([base]).length,0);
 });
-test('Leerer Slot mit niedrigerem geplantem Teil wird auch bei Compound-Ziel gefuellt, belegter Slot nicht',()=>{
+test('Compound-Ziel: leerer Slot wird gefuellt, belegter Slot nur bei hoeherer Stufe desselben Teils getauscht',()=>{
  const mk=(worn)=>({character:'R',slot:'ring1',status:'upgrade',item:'r',level:4,...(worn?{worn}:{}),steps:{kind:'compound'},stock:{name:'r',level:1,count:1,where:'R'}});
- assert.equal(planEquips([mk(null)]).length,1);assert.equal(planEquips([mk({name:'r',level:0})]).length,0);
+ assert.equal(planEquips([mk(null)]).length,1);assert.equal(planEquips([mk({name:'r',level:0})]).length,1);assert.equal(planEquips([mk({name:'r',level:1})]).length,0);
 });
 
 test('Waehrend eines Konvois oder in der Cave wird nichts angelegt, weil equip den Konvoi abbricht',()=>{
@@ -46,4 +46,12 @@ test('Anderes Teil ersetzt ein hoeher gestuftes Getragenes nicht (+0 Coat gegen 
  assert.equal(planEquips([mk('wattire',6,0)]).length,0);
  assert.equal(planEquips([mk('wattire',6,6)]).length,1);
  assert.equal(planEquips([mk('wattire',0,0)]).length,1);
+});
+
+test('Compound-Teile: hoehere Stufe desselben Teils wird angelegt, gleiche oder niedrigere nicht',()=>{
+ const mk=(wl,sl,sn='dexamulet')=>({character:'R',slot:'amulet',status:'upgrade',item:'dexamulet',level:4,worn:{name:'dexamulet',level:wl},steps:{kind:'compound'},stock:{name:sn,level:sl,count:1,where:'Bank'}});
+ assert.equal(betterThanWorn(mk(2,3)),true);
+ assert.equal(betterThanWorn(mk(3,3)),false);
+ assert.equal(betterThanWorn(mk(3,2)),false);
+ assert.equal(betterThanWorn(mk(2,3,'skullamulet')),false);
 });

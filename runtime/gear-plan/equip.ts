@@ -47,9 +47,10 @@ export function safeToEquip(state: EquipPlanState, character: string, now = Date
 export function betterThanWorn(row: NeedRow): boolean {
   if (row.status !== "upgrade" || !row.stock) return false;
   const worn = row.worn;
-  // Ein leerer Slot wird immer gefuellt. Compounds brauchen drei gleiche Stuecke: ist der Slot belegt, wird dafuer nichts vorab getauscht.
+  // Ein leerer Slot wird immer gefuellt.
   if (!worn) return true;
-  if (row.steps?.kind === "compound") return false;
+  // Compounds: ein hoeher gestuftes Stueck desselben Teils wird ebenfalls angelegt; das abgelegte Stueck geht danach als Zutat zurueck zum Haendler.
+  if (row.steps?.kind === "compound") return worn.name === row.stock.name && row.stock.level > worn.level;
   // Anderes Teil nur tauschen, wenn es mindestens die Stufe des Getragenen hat (ein +0-Teil ersetzt kein getragenes +6); gleiches Teil nur bei hoeherer Stufe.
   return worn.name !== row.stock.name ? row.stock.level >= worn.level : row.stock.level > worn.level;
 }
