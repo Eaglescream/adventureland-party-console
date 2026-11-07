@@ -159,7 +159,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         // Bereits vorgemerkte Abholungen nicht doppelt senden.
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) continue;
         const key = JSON.stringify(body);
-        if (now - (merchantTried.get(key) || 0) < 4 * 60_000) continue;
+        if (now - (merchantTried.get(key) || 0) < 3 * 60_000) continue;
         let times = 1;
         if (step.kind === "buy") {
           const price = Number((gameItems()[step.item.name] as { g?: number } | undefined)?.g) || 0;
@@ -180,8 +180,8 @@ export function createGearService(root: string, data: string, port = 3010) {
       }
     } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
   }
-  setTimeout(() => void merchantDrive(), 120_000).unref();
-  setInterval(() => void merchantDrive(), 300_000).unref();
+  setTimeout(() => void merchantDrive(), 60_000).unref();
+  setInterval(() => void merchantDrive(), 120_000).unref();
   // Andrang (nur Anzeige): alle 30 s festhalten, was die Kaempfer an fremden Spielern um sich sehen.
   const crowdFile = path.join(data, "gear-crowd.json");
   function readCrowd(): CrowdSample[] { try { return JSON.parse(readFileSync(crowdFile, "utf8")) as CrowdSample[]; } catch { return []; } }
