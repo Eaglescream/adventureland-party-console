@@ -1,0 +1,42 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const { planMove } = require('../../tools/eagle/gear-drive.ts');
+const NOW = 10_000_000;
+const rec = { map: 'main', x: -900, y: 1700, boundary: [-1256, 1520, -712, 2004], count: 5, restrictions: [], mapName: 'Main' };
+const base = (extra = {}, lead = {}) => ({ leader: 'L', monsterFocus: ['snake'], bestiaryCatalog: [{ id: 'crab', spawnRecords: [rec, { ...rec, map: 'cave', count: 9 }] }],
+  characters: { L: { gameParty: ['L', 'A', 'B'], map: 'halloween', x: 0, y: 0, ...lead } }, ...extra });
+const choice = { monsterId: 'crab' };
+
+test('ohne Ziel passiert nichts', () => assert.equal(planMove(base(), null, NOW, 0).kind, 'none'));
+test('wechselt zum Ziel: groesstes Spawngebiet, ausser die Zielkarte ist vorgegeben', () => {
+  const p = planMove(base(), choice, NOW, 0);
+  assert.equal(p.kind, 'move');
+  assert.equal(p.location.map, 'cave');
+  assert.equal(planMove(base(), { monsterId: 'crab', mapId: 'main' }, NOW, 0).location.map, 'main');
+});
+test('Event, Konvoi, Hunt, Dungeon oder Tod blockieren', () => {
+  for (const extra of [{ monsterHunt: { id: 1 } }, { activeConvoy: { epoch: NOW } }]) assert.equal(planMove(base(extra), choice, NOW, 0).kind, 'busy');
+  for (const lead of [{ activeEvent: 'x' }, { dungeon: { cave: true } }, { rip: true }]) assert.equal(planMove(base({}, lead), choice, NOW, 0).kind, 'busy');
+});
+test('alter Konvoi (ueber 20 min) blockiert nicht', () => assert.equal(planMove(base({ activeConvoy: { epoch: NOW - 25 * 60_000 } }), choice, NOW, 0).kind, 'move'));
+test('weniger als zwei Kaempfer: nichts tun', () => assert.equal(planMove(base({}, { gameParty: ['L'] }), choice, NOW, 0).kind, 'tooFew'));
+test('Abkuehlzeit verhindert schnelles Hin und Her', () => {
+  assert.equal(planMove(base(), choice, NOW, NOW - 60_000).kind, 'cooldown');
+  assert.equal(planMove(base(), choice, NOW, NOW - 11 * 60_000).kind, 'move');
+});
+test('steht die Gruppe im Ziel: bleiben; steht sie daneben: zurueckholen', () => {
+  const at = base({ monsterFocus: ['crab'] }, { map: 'cave', x: -900, y: 1700 });
+  assert.equal(planMove(at, choice, NOW, 0).kind, 'stay');
+  const away = base({ monsterFocus: ['crab'] });
+  assert.equal(planMove(away, choice, NOW, NOW - 60_000).kind, 'stay');
+  assert.equal(planMove(away, choice, NOW, NOW - 6 * 60_000).kind, 'relocate');
+});
+test('ohne Spawngebiet wird nichts gesendet', () => assert.equal(planMove(base(), { monsterId: 'unknown' }, NOW, 0).kind, 'nospawn'));
+test('Andrang: Ausweichplatz wird angesteuert, auch wenn das Ziel schon gejagt wird; Abkuehlzeit gilt', () => {
+  const st = base({ monsterFocus: ['crab'] }, { map: 'cave', x: -900, y: 1700 });
+  const alt = { map: 'cave', x: 5, y: 6 };
+  st.bestiaryCatalog[0].spawnRecords.push({ map: 'cave', x: 5, y: 6, boundary: [0, 0, 10, 10], count: 3, restrictions: [], mapName: 'Cave' });
+  const p = planMove(st, choice, NOW, NOW - 20 * 60_000, alt);
+  assert.equal(p.kind, 'relocate'); assert.equal(p.location.x, 5);
+  assert.equal(planMove(st, choice, NOW, NOW - 60_000, alt).kind, 'cooldown');
+  assert.equal(planMove(st, choice, NOW, NOW - 20 * 60_000, null).kind, 'stay');
+});

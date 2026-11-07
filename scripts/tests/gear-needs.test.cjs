@@ -1,0 +1,172 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const { computeNeeds } = require('../../runtime/gear-plan/needs.ts');
+const { createRouter } = require('../../runtime/gear-plan/sources.ts');
+
+const plan = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: {
+  ring1: { name: 'suckerpunch', level: 1 }, ring2: { name: 'suckerpunch', level: 1 },
+  belt: { name: 'dexbelt', level: 2 }, cape: { name: 'cape', level: 4, any: [{ name: 'ecape', level: 4 }] },
+  amulet: { name: 'dexamulet', level: 2, minCharLevel: 80 }, orb: { name: 'x', level: 0, ignore: true } } };
+const chr = { name: 'R', ctype: 'rogue', level: 60, slots: { ring1: { name: 'suckerpunch', level: 1 }, belt: { name: 'dexbelt', level: 0 } } };
+const route = (item, qty = 1) => item === 'cape' ? { kind: 'drop', hours: 5 * qty, text: 'c' } : item === 'suckerpunch' ? { kind: 'drop', hours: 40 * qty, text: 's' }
+  : item === 'ecape' ? { kind: 'none', hours: Infinity, text: '-' } : { kind: 'none', hours: Infinity, text: '-' };
+const run = (stock) => computeNeeds({ characters: [chr], plans: [plan], assignments: [{ character: 'R', planId: 'p' }], stock, route, maxHoursPerItem: 24 });
+const row = (res, slot) => res.rows.find((r) => r.slot === slot);
+
+test('getragenes ausreichendes Teil zaehlt als ok, ignorierte und spaete Slots werden nicht beschafft', () => {
+  const r = run([]);
+  assert.equal(row(r, 'ring1').status, 'ok');
+  assert.equal(row(r, 'orb').status, 'ignored');
+  assert.equal(row(r, 'amulet').status, 'later');
+});
+test('Bestand mit passender Stufe: anlegen, nichts farmen', () => {
+  const r = run([{ name: 'suckerpunch', level: 1, count: 1, where: 'Bank' }]);
+  assert.equal(row(r, 'ring2').status, 'have');
+  assert.ok(!r.shopping.some((s) => s.item === 'suckerpunch'));
+});
+test('Bestand mit zu niedriger Stufe: upgrade statt neu farmen', () => {
+  const r = run([{ name: 'suckerpunch', level: 0, count: 1, where: 'Bank' }, { name: 'dexbelt', level: 1, count: 1, where: 'Bank' }]);
+  assert.equal(row(r, 'ring2').status, 'upgrade');
+  assert.equal(row(r, 'belt').status, 'upgrade');
+});
+test('ein Bestandsteil wird nur einmal vergeben', () => {
+  const two = { ...plan, gear: { ring1: { name: 'suckerpunch', level: 1 }, ring2: { name: 'suckerpunch', level: 1 } } };
+  const r = computeNeeds({ characters: [{ ...chr, slots: {} }], plans: [two], assignments: [{ character: 'R', planId: 'p' }],
+    stock: [{ name: 'suckerpunch', level: 1, count: 1, where: 'Bank' }], route, maxHoursPerItem: 24 });
+  assert.deepEqual(r.rows.filter((x) => x.slot.startsWith('ring')).map((x) => x.status).sort(), ['have', 'slow']);
+});
+test('Alternativen: die schnellere Route gewinnt', () => {
+  const r = run([]);
+  assert.equal(row(r, 'cape').item, 'cape');
+  assert.equal(row(r, 'cape').status, 'farm');
+});
+test('gleiche Teile werden zusammengefasst und zu langsame als slow markiert', () => {
+  const r = run([]);
+  const sp = r.shopping.find((s) => s.item === 'suckerpunch');
+  assert.equal(sp.qty, 1); // ring1 getragen, ring2 fehlt
+  assert.equal(sp.status, 'slow'); // 40 h > 24 h
+  assert.equal(r.shopping.find((s) => s.item === 'dexbelt').status, 'manual');
+  assert.equal(r.farmHours, 5);
+});
+test('Router: Craft summiert Zutaten, Laden schlaegt langsamen Drop', () => {
+  const rt = createRouter({
+    drops: (i) => i === 'ore' ? [{ monsterId: 'm', monsterName: 'M', rate: 0.01 }] : [],
+    bestiary: new Map([['m', { id: 'm', hp: 100, definition: { respawn: 1, hp: 100 }, spawnRecords: [{ map: 'main', count: 5 }] }]]),
+    craft: { sword: { cost: 1000, items: [[2, 'ore']] } }, shopPrice: (i) => i === 'rope' ? 100 : null,
+    dps: 100, luck: 100, rollers: 1, goldPerHour: 1e6,
+  });
+  const s = rt('sword');
+  assert.equal(s.kind, 'craft');
+  assert.ok(s.hours > rt('ore', 2).hours);
+  assert.equal(rt('rope').kind, 'npc');
+  assert.equal(rt('unknown').kind, 'none');
+});
+
+test('Router: Tiny Crab schlaegt Huge Crab fuer Suckerpunch (echte Werte)', () => {
+  const sp = (id, hp, respawn, count, rate) => [id, { id, hp, definition: { hp, respawn }, spawnRecords: [{ map: 'main', count }] }];
+  const rt = createRouter({
+    drops: () => [{ monsterId: 'crab', monsterName: 'Tiny Crab', rate: 2e-7 }, { monsterId: 'crabx', monsterName: 'Huge Crab', rate: 4e-7 }],
+    bestiary: new Map([sp('crab', 400, 0.64, 8), sp('crabx', 4200, 4, 5)]),
+    craft: {}, shopPrice: () => null, dps: 3212, luck: 144, rollers: 3, goldPerHour: 3.8e6,
+  });
+  assert.match(rt('suckerpunch').text, /^Tiny Crab/);
+});
+
+test('Router: Markt schlaegt langsamen Drop, Saisonhinweis wird angehaengt', () => {
+  const rt = createRouter({
+    drops: () => [{ monsterId: 'm', monsterName: 'M', rate: 1e-9 }],
+    bestiary: new Map([['m', { id: 'm', hp: 100, definition: { respawn: 1, hp: 100 }, spawnRecords: [{ map: 'main', count: 5 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 100, luck: 100, rollers: 1, goldPerHour: 1e6,
+    marketPrice: (i) => i === 'ecape' ? { gold: 75e6, level: 7 } : null,
+    seasonal: (i) => i === 'ecape' ? 'Saisonteil' : null,
+  });
+  const r = rt('ecape');
+  assert.equal(r.kind, 'market');
+  assert.equal(r.hours, 75);
+  assert.ok(r.notes.includes('Saisonteil'));
+});
+test('Router: mehr gleichzeitige Ziele machen schnelle Monster schneller', () => {
+  const mk = (parallel) => createRouter({
+    drops: () => [{ monsterId: 'm', monsterName: 'M', rate: 0.001 }], parallel,
+    bestiary: new Map([['m', { id: 'm', hp: 4000, definition: { respawn: 1, hp: 4000 }, spawnRecords: [{ map: 'main', count: 8 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 2000, luck: 100, rollers: 1, goldPerHour: 1e6,
+  });
+  assert.ok(mk(8)('x').hours < mk(1)('x').hours);
+});
+
+test('Router: gemessene Rate ersetzt die Schaetzung und wird so benannt', () => {
+  const mk = (measuredKph) => createRouter({
+    drops: () => [{ monsterId: 'm', monsterName: 'M', rate: 0.001 }], measuredKph,
+    bestiary: new Map([['m', { id: 'm', hp: 4000, definition: { respawn: 1, hp: 4000 }, spawnRecords: [{ map: 'main', count: 8 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 2000, luck: 100, rollers: 1, goldPerHour: 1e6,
+  });
+  const est = mk(undefined)('x'), real = mk(() => ({ perHour: 50000, kills: 900 }))('x');
+  assert.match(est.text, /geschaetzt/);
+  assert.match(real.text, /50\.000 Kills\/h \(gemessen\)/);
+  assert.ok(real.hours < est.hours);
+});
+
+test('Marktwert als Grenze: Farmen unter dem Kaufpreis ist nie slow, ohne Marktpreis gilt die feste Grenze', () => {
+  const sp = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: { ring1: { name: 'suckerpunch', level: 0 } } };
+  const run = (marketHours) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: {} }], plans: [sp], assignments: [{ character: 'R', planId: 'p' }],
+    stock: [], route: () => ({ kind: 'drop', hours: 61, text: 't' }), maxHoursPerItem: 24, marketHours });
+  assert.equal(run(undefined).rows.find((r) => r.slot === 'ring1').status, 'slow');
+  assert.equal(run(() => null).rows.find((r) => r.slot === 'ring1').status, 'slow');
+  assert.equal(run(() => 368).rows.find((r) => r.slot === 'ring1').status, 'farm');
+});
+
+const levelPlan = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: { ring1: { name: 'suckerpunch', level: 1 } } };
+const levelRun = (extra) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: {} }], plans: [levelPlan], assignments: [{ character: 'R', planId: 'p' }],
+  stock: [], route: (item, qty = 1) => ({ kind: 'drop', hours: 10 * qty, text: 't' }), maxHoursPerItem: 1000, ...extra });
+const ringRow = (r) => r.rows.find((x) => x.slot === 'ring1');
+
+test('Stufen: erwartete Grundteile vervielfachen die Menge, Schriftrollen kommen als Stunden dazu', () => {
+  const r = levelRun({ levelCost: () => ({ copies: 3.75, scrollHours: 2, kind: 'compound', feasible: true }) });
+  const e = r.shopping.find((s) => s.item === 'suckerpunch');
+  assert.equal(e.qty, 4);
+  assert.equal(e.hours, 40 + 2);
+  assert.equal(e.scrollHours, 2);
+});
+test('Stufe ohne Upgrade/Compound-Weg: manual', () => {
+  const r = levelRun({ levelCost: () => ({ copies: Infinity, scrollHours: Infinity, kind: null, feasible: false }) });
+  assert.equal(ringRow(r).status, 'manual');
+});
+test('Direktkauf auf Zielstufe schlaegt den Weg ueber viele Teile', () => {
+  const r = levelRun({ levelCost: () => ({ copies: 50, scrollHours: 5, kind: 'compound', feasible: true }), directBuy: () => ({ hours: 100, gold: 3.8e8, level: 1 }) });
+  const e = r.shopping.find((s) => s.item === 'suckerpunch');
+  assert.equal(e.route.kind, 'market');
+  assert.equal(e.hours, 100);
+  const farm = levelRun({ levelCost: () => ({ copies: 5, scrollHours: 1, kind: 'compound', feasible: true }), directBuy: () => ({ hours: 100, gold: 3.8e8, level: 1 }) });
+  assert.equal(farm.shopping.find((s) => s.item === 'suckerpunch').route.kind, 'drop');
+});
+test('Bestandsteil mit niedriger Stufe: nur die fehlenden Teile und Rollen werden beschafft', () => {
+  const r = levelRun({ stock: [{ name: 'suckerpunch', level: 0, count: 1, where: 'Bank' }], levelCost: () => ({ copies: 2.75, scrollHours: 3, kind: 'compound', feasible: true }) });
+  assert.equal(ringRow(r).status, 'upgrade');
+  const e = r.shopping.find((s) => s.item === 'suckerpunch');
+  assert.equal(e.qty, 3);
+  assert.equal(e.scrollHours, 3);
+});
+
+test('Marktgrenze skaliert mit der Zahl der Grundteile', () => {
+  const run = (marketHours) => levelRun({ levelCost: () => ({ copies: 7, scrollHours: 0, kind: 'compound', feasible: true }), maxHoursPerItem: 24, marketHours });
+  assert.equal(run(() => 105).shopping.find((s) => s.item === 'suckerpunch').status, 'farm'); // 70 h <= 7 x 105 h
+  assert.equal(run(() => 5).shopping.find((s) => s.item === 'suckerpunch').status, 'slow');   // 70 h > 7 x 5 h und > 24 h
+});
+test('Uebergangsteil fuer leeren Slot aus dem Bestand, hoechste Stufe zuerst; belegter Slot bekommt keins',()=>{
+ const {computeNeeds}=require('../../runtime/gear-plan/needs.ts');
+ const plan={id:'p',name:'p',source:'user',classKey:'priest',level:1,gear:{earring1:{name:'cearring',level:3},earring2:{name:'cearring',level:3},amulet:{name:'intamulet',level:4}}};
+ const r=computeNeeds({characters:[{name:'H',ctype:'priest',level:60,slots:{amulet:{name:'skullamulet',level:3}}}],plans:[plan],assignments:[{character:'H',planId:'p'}],
+  stock:[{name:'intearring',level:1,count:1,where:'S'},{name:'intearring',level:2,count:1,where:'S'},{name:'intearring',level:0,count:1,where:'S'}],route:()=>({kind:'none',hours:0,text:''}),maxHoursPerItem:24,
+  fitsSlot:(item)=>item==='intearring'});
+ const e1=r.rows.find(x=>x.slot==='earring1'),e2=r.rows.find(x=>x.slot==='earring2'),am=r.rows.find(x=>x.slot==='amulet');
+ assert.equal(e1.interim.level,2);assert.equal(e2.interim.level,1);assert.equal(am.interim,undefined);
+});
+test('Router: Monster, das die Gruppe nur selten legt (unter 120 Kills/h), ist keine Quelle', () => {
+  const mk = (minKillsPerHour) => createRouter({
+    drops: (i) => i === 'ore' ? [{ monsterId: 'slow', monsterName: 'Slow', rate: 0.5 }] : [],
+    bestiary: new Map([['slow', { id: 'slow', hp: 100000, definition: { respawn: 1, hp: 100000 }, spawnRecords: [{ map: 'main', count: 5 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 100, luck: 100, rollers: 1, goldPerHour: 1e6, parallel: 1, minKillsPerHour,
+  });
+  assert.equal(mk(undefined)('ore').kind, 'none');
+  assert.match(mk(undefined)('ore').text, /Kills\/h/);
+  assert.equal(mk(1)('ore').kind, 'drop');
+});

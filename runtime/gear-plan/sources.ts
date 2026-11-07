@@ -1,0 +1,153 @@
+// Beschaffungsrouten fuer ein Item: Monster-/Zonen-Drop, Craft (rekursiv), Laden. Reine Funktionen ohne Netzwerk.
+// Datenquelle der Drops ist merchantCatalog.allItems[].meta.world.drops (Zonen- und Ketten-Drops inklusive),
+// Spawns/Respawn/definition kommen aus dem bestiaryCatalog.
+
+export interface DropRow {
+  monsterId?: string; monsterName?: string; mapId?: string; mapName?: string; rate: number;
+  sourceType?: string; acquisitionPath?: string[]; threat?: number;
+}
+export interface SpawnRecord { map: string; count: number; restrictions?: string[] }
+export interface Bestiary { id: string; name?: string; hp?: number; definition?: Record<string, unknown>; spawnRecords?: SpawnRecord[] }
+export interface Recipe { items?: [number, string, number?][]; cost?: number; quest?: string }
+
+/** Ein Monster, das fuer diese Route gejagt werden muss (bei Crafts die Zutaten, rekursiv). */
+export interface FarmTarget { monsterId: string; mapId?: string; item: string; qty: number; hours: number; attack: number; hp: number }
+
+export interface Route {
+  kind: "drop" | "zone" | "craft" | "npc" | "market" | "none";
+  hours: number;
+  text: string;
+  gold?: number;
+  notes?: string[];
+  targets?: FarmTarget[];
+}
+export const NO_ROUTE: Route = { kind: "none", hours: Infinity, text: "keine farmbare Quelle" };
+
+export interface RouterInput {
+  drops: (item: string) => DropRow[];
+  bestiary: Map<string, Bestiary>;
+  craft: Record<string, Recipe | undefined>;
+  shopPrice: (item: string) => number | null;
+  dps: number;
+  luck: number;
+  rollers: number;
+  goldPerHour: number;
+  killsCeiling?: number;
+  /** Gemessene Kills/h (Konsolen-Metrik) oder null, dann gilt das Modell. */
+  /** Mindest-Kills je Stunde: ein Monster, das die Gruppe nur etwa einmal pro Minute legt, bringt nichts (Standard 120). */
+  minKillsPerHour?: number;
+  measuredKph?: (monsterId: string) => { perHour: number; kills: number } | null;
+  /** Marktkauf: guenstigstes aktuelles Angebot (Gold, Stufe) oder null. */
+  marketPrice?: (item: string) => { gold: number; level: number } | null;
+  /** Saisonteile: Hinweis, wenn das Teil nur zeitweise erhaeltlich ist (z. B. Weihnachten), sonst null. */
+  seasonal?: (item: string) => string | null;
+  /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
+  parallel?: number;
+  /** Anteil der theoretischen Respawn-Rate, der real erreicht wird. Standard 0,48 (gemessen: Tiny Crab 5,75 von 12 Kills/s). */
+  respawnEfficiency?: number;
+}
+
+export function isBoss(m?: Bestiary): boolean {
+  const d = (m?.definition || {}) as Record<string, unknown>;
+  return !!(d.special || d.cooperative || d.stationary) || (Number(m?.hp ?? d.hp) || 0) > 200_000;
+}
+
+export function createRouter(input: RouterInput): (item: string, qty?: number) => Route {
+  const ceiling = input.killsCeiling ?? Infinity;
+  const parallel = input.parallel ?? 3;
+  const efficiency = input.respawnEfficiency ?? 0.48;
+  const memo = new Map<string, Route>();
+
+  function killsPerHour(monsterId: string, mapId?: string): number {
+    const m = input.bestiary.get(monsterId);
+    if (!m) return 0;
+    const measured = input.measuredKph?.(monsterId);
+    if (measured && measured.perHour > 0) return measured.perHour;
+    const spawns = (m.spawnRecords || []).filter((s) => s.count > 0 && !(s.restrictions || []).includes("ignore") && (!mapId || s.map === mapId));
+    const count = spawns.reduce((sum, s) => sum + s.count, 0);
+    if (!count) return 0;
+    const hp = Number(m.hp ?? (m.definition as { hp?: number } | undefined)?.hp) || 1;
+    const respawn = Number((m.definition as { respawn?: number } | undefined)?.respawn) || 5;
+    // Schaden begrenzt (mehrere Ziele gleichzeitig), Respawn begrenzt (nie die volle Rate erreichbar).
+    return Math.min(ceiling, (3600 / (hp / input.dps + 1.2)) * Math.min(count, parallel), ((count * 3600) / respawn) * efficiency);
+  }
+
+  function bestDrop(item: string, qty: number): Route {
+    const rows = input.drops(item).filter((d) => d.rate > 0 && d.monsterId);
+    let best: Route = NO_ROUTE;
+    let excluded: { rate: number; text: string } | null = null;
+    for (const d of rows) {
+      const m = input.bestiary.get(d.monsterId!);
+      const kph = m && !isBoss(m) ? killsPerHour(d.monsterId!, d.sourceType === "zone" ? d.mapId : undefined) : 0;
+      const perKill = Math.min(1, d.rate * (input.luck / 100) * input.rollers); // jeder Kaempfer wuerfelt selbst
+      if (kph <= 0) {
+        const why = !m ? "ohne Eintrag im Katalog" : isBoss(m) ? "Boss/Sondermonster" : "ohne aktiven Spawn (Instanz/Event)";
+        if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""} (${why}): 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills` };
+        continue;
+      }
+      const minKph = input.minKillsPerHour ?? 120;
+      if (kph < minKph) {
+        if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""} (nur ${Math.round(kph)} Kills/h, unter ${minKph}): 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills` };
+        continue;
+      }
+      const hours = qty / (perKill * kph);
+      if (hours < best.hours) {
+        const via = (d.acquisitionPath || []).slice(0, -1).join(" > ");
+        const def = (m!.definition || {}) as { attack?: number; hp?: number };
+        best = {
+          kind: d.sourceType === "zone" ? "zone" : "drop", hours,
+          text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""}: 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills, ${Math.round(kph).toLocaleString("de-DE")} Kills/h${input.measuredKph?.(d.monsterId!) ? " (gemessen)" : " (geschaetzt)"}, HP ${Math.round((Number(m!.hp ?? def.hp) || 0) / 1000)}k, Atk ${Number(def.attack) || "?"}${via ? ", ueber " + via : ""}`,
+          notes: [],
+          targets: [{ monsterId: d.monsterId!, mapId: d.sourceType === "zone" ? d.mapId : undefined, item, qty, hours, attack: Number(def.attack) || 0, hp: Number(m!.hp ?? def.hp) || 0 }],
+        };
+      }
+    }
+    if (excluded) {
+      if (best.kind === "none") best = { ...NO_ROUTE, text: `nur ${excluded.text}` };
+      else best.notes = [...(best.notes || []), `Alternative nicht automatisch: ${excluded.text}`];
+    }
+    return best;
+  }
+
+  function route(item: string, qty = 1, depth = 0): Route {
+    const key = `${item}x${qty}`;
+    const cached = memo.get(key);
+    if (cached) return cached;
+    memo.set(key, NO_ROUTE); // Zyklenschutz
+    let best: Route = bestDrop(item, qty);
+    const price = input.shopPrice(item);
+    if (price != null) {
+      const hours = (price * qty) / input.goldPerHour;
+      if (hours < best.hours) best = { kind: "npc", hours, gold: price * qty, text: `Laden: ${price.toLocaleString("de-DE")} Gold je Stueck` };
+    }
+    const offer = input.marketPrice?.(item);
+    if (offer && offer.gold > 0) {
+      const hours = (offer.gold * qty) / input.goldPerHour;
+      if (hours < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `Markt: ab ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
+    }
+    const recipe = input.craft[item];
+    if (recipe && depth < 4) {
+      let hours = ((Number(recipe.cost) || 0) * qty) / input.goldPerHour;
+      const parts: string[] = [];
+      const notes: string[] = [];
+      const targets: FarmTarget[] = [];
+      let feasible = true;
+      for (const [n, id, lvl] of recipe.items || []) {
+        const sub = route(id, n * qty, depth + 1);
+        if (sub.kind === "none") { feasible = false; parts.push(`${n}x ${id}: ?`); continue; }
+        hours += sub.hours;
+        targets.push(...(sub.targets || []));
+        parts.push(`${n}x ${id} (${sub.hours < 0.05 ? "<3 min" : sub.hours.toFixed(1) + " h"})`);
+        if (lvl) notes.push(`${id} wird auf Stufe +${lvl} gebraucht (Compound/Upgrade)`);
+      }
+      if (recipe.quest) notes.push(`Quest-Rezept (${recipe.quest}), nur ueber den NPC`);
+      if (feasible && hours < best.hours) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets };
+      else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat ohne Quelle: ${parts.filter((x) => x.endsWith(": ?")).join(", ")}` };
+    }
+    const season = input.seasonal?.(item);
+    if (season) best = { ...best, notes: [...(best.notes || []), season] };
+    memo.set(key, best);
+    return best;
+  }
+  return (item, qty = 1) => route(item, qty);
+}

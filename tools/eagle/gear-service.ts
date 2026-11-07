@@ -1,0 +1,267 @@
+// Gearplaner-Dienst: /eagle/gear-plan (GET = Stand mit Pruefmeldungen, POST = Aktion).
+// Zustand liegt in <data>/gear-plans.json (atomar geschrieben, mit .bak der Vorversion).
+// Aendert nichts an Charakteren; der Farm-Treiber folgt in einer spaeteren Phase.
+import { planMerchant, stepCommand } from "../../runtime/gear-plan/merchant.ts";
+import { addCrowdSample, alternatives, averagePlayers, crowdLevel, crowdedLongEnough, observeCrowd, pickAlternative, type CrowdSample } from "../../runtime/gear-plan/crowd.ts";
+import { planEquips, safeToEquip } from "../../runtime/gear-plan/equip.ts";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, copyFileSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import vm from "node:vm";
+import { apply, describe, normalizeSettings, type Action } from "../../runtime/gear-plan/settings.ts";
+import type { GameItems } from "../../runtime/gear-plan/validate.ts";
+import type { Assignment, GearPlan, GearSettings } from "../../runtime/gear-plan/types.ts";
+import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
+import { planMove } from "./gear-drive.ts";
+import { appendFileSync, rmSync } from "node:fs";
+import { chooseFarmTarget } from "../../runtime/gear-plan/farm.ts";
+import { addWindow, type KillLedger } from "../../runtime/gear-plan/kills.ts";
+import { addSample, type RateLedger } from "../../runtime/gear-plan/rates.ts";
+
+/** Ohne "allowRisky" werden Monster mit mehr Angriff nicht automatisch gejagt. */
+const RISKY_ATTACK = 500;
+
+export function createGearService(root: string, data: string, port = 3010) {
+  const file = path.join(data, "gear-plans.json");
+  let items: GameItems | null = null;
+  let settings: GearSettings | null = null;
+  // Gemessene Einnahmen: alle 10 Minuten das Gesamtgold festhalten (Auswertung in runtime/gear-plan/rates.ts).
+  const ratesFile = path.join(data, "gear-rates.json");
+  function readLedger(): RateLedger { try { return JSON.parse(readFileSync(ratesFile, "utf8")) as RateLedger; } catch { return { samples: [] }; } }
+  const killsFile = path.join(data, "gear-kills.json");
+  function readKills(): KillLedger { try { return JSON.parse(readFileSync(killsFile, "utf8")) as KillLedger; } catch { return { windows: [] }; } }
+  function writeJson(file: string, value: unknown) {
+    mkdirSync(data, { recursive: true });
+    const tmp = file + ".tmp";
+    writeFileSync(tmp, JSON.stringify(value));
+    renameSync(tmp, file);
+  }
+  let lastSampleAt = 0;
+  async function sample() {
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const state = (await (await fetch(`${base}/party-api/state`)).json()) as { characters?: Record<string, { gold?: number }>; bank?: { gold?: number } } & Record<string, unknown>;
+      const now = Date.now();
+      const total = Object.values(state.characters || {}).reduce((sum, c) => sum + (Number(c?.gold) || 0), 0) + (Number(state.bank?.gold) || 0);
+      if (total) writeJson(ratesFile, addSample(readLedger(), now, total));
+      // Kills der letzten Messspanne aus der Konsolen-Metrik, zusammen mit der Gruppenstaerke von damals.
+      const from = lastSampleAt && now - lastSampleAt < 1_500_000 ? lastSampleAt : now - 600_000;
+      const metrics = (await (await fetch(`${base}/party-api/metrics/kills?from=${from}&to=${now}&dayFrom=${from}&dayTo=${now}`)).json()) as { elapsedMs?: number; monsters?: { monster: string; count: number }[] };
+      lastSampleAt = now;
+      const counts: Record<string, number> = {};
+      for (const row of metrics.monsters || []) if (Number(row.count) > 0) counts[row.monster] = Number(row.count);
+      const party = readParty(state, gameData2(root));
+      if (Object.keys(counts).length) writeJson(killsFile, addWindow(readKills(), now, now - from, party.parallel, counts));
+    } catch { /* Host noch nicht bereit: naechster Versuch in 10 Minuten */ }
+  }
+  setTimeout(() => void sample(), 60_000).unref();
+  setInterval(() => void sample(), 600_000).unref();
+  async function computeNeeds() {
+    const view = describe(load(), { items: gameItems() }) as { presets: { plan: GearPlan }[]; plans: { plan: GearPlan }[]; assignments: Assignment[]; farm: { maxHoursPerItem: number } };
+    return liveNeeds({ root, data, base: `http://127.0.0.1:${port}`, plans: [...view.presets, ...view.plans].map((e) => e.plan), assignments: view.assignments, maxHoursPerItem: view.farm.maxHoursPerItem, ledger: readLedger(), kills: readKills() });
+  }
+  // Farm-Treiber: nur bei enabled && !dryRun. Haelt "XP optimized" zurueck, solange es etwas zu farmen gibt (Datei gear-farm-hold.json).
+  const holdFile = path.join(data, "gear-farm-hold.json");
+  const farmLog = path.join(data, "gear-farm.jsonl");
+  // Nicht erreichbare Ziele: nach 3 Umzugsversuchen ohne Ankunft wird das Monster 6 Stunden gesperrt (Datei gear-farm-black.json).
+  const blackFile = path.join(data, "gear-farm-black.json");
+  const readBlack = (): Record<string, number> => { try { return JSON.parse(readFileSync(blackFile, "utf8")) as Record<string, number>; } catch { return {}; } };
+  const blockedNow = (): string[] => Object.entries(readBlack()).filter(([, until]) => until > Date.now()).map(([id]) => id);
+  const tries = new Map<string, number>();
+  let lastSwitchAt = 0;
+  const note = (evt: string, extra: Record<string, unknown> = {}) => { try { appendFileSync(farmLog, JSON.stringify({ t: new Date().toISOString(), evt, ...extra }) + "\n"); } catch { /* Protokoll ist optional */ } };
+  async function drive() {
+    try {
+      const farm = load().farm;
+      if (!farm.enabled || farm.dryRun) { rmSync(holdFile, { force: true }); return; }
+      const base = `http://127.0.0.1:${port}`;
+      const needs = await computeNeeds();
+      const decision = chooseFarmTarget(needs.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+      if (!decision.choice) { rmSync(holdFile, { force: true }); return; }
+      writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 20 * 60_000, monsterId: decision.choice.monsterId }));
+      const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, unknown>;
+      // Andrang: war das Gebiet 10 Minuten durchgehend voll und gibt es einen freien oder unbekannten Platz, dorthin ausweichen.
+      const nowMs = Date.now();
+      const crowdNow = observeCrowd(state as Record<string, any>, nowMs);
+      const hist = readCrowd();
+      const alt = crowdNow && crowdedLongEnough(hist, crowdNow.areaId, nowMs) ? pickAlternative(state as Record<string, any>, decision.choice.monsterId, hist, nowMs, crowdNow.areaId) : null;
+      if (alt) note("crowd", { monster: decision.choice.monsterId, from: crowdNow!.areaId, to: `${alt.map}:${alt.x},${alt.y}`, level: alt.level, players: crowdNow!.players.length });
+      const plan = planMove(state, decision.choice, nowMs, lastSwitchAt, alt ? { x: alt.x, y: alt.y, map: alt.map } : null);
+      if (plan.kind !== "move" && plan.kind !== "relocate") { if (plan.kind !== "stay") note(plan.kind, { why: plan.why, monster: decision.choice.monsterId }); return; }
+      const headers = { "Content-Type": "application/json", Origin: base };
+      if (plan.kind === "move") await fetch(`${base}/party-api/focus`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, monsterFocus: [plan.monsterId] }) });
+      const r = await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, type: "party-monster-travel", location: plan.location, farmingMonsterIds: [plan.monsterId], label: `Gear farm: ${plan.monsterId} fuer ${decision.choice.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}` }) });
+      const count = plan.kind === "relocate" ? (tries.get(plan.monsterId!) || 0) + 1 : 1;
+      tries.clear(); tries.set(plan.monsterId!, count);
+      if (count >= 3) {
+        writeJson(blackFile, { ...readBlack(), [plan.monsterId!]: Date.now() + 6 * 3600_000 });
+        tries.clear();
+        note("unreachable", { monster: plan.monsterId, why: "dreimal losgeschickt, nie im Spawngebiet angekommen; 6 h gesperrt" });
+      }
+      lastSwitchAt = Date.now();
+      note(plan.kind, { monster: plan.monsterId, items: decision.choice.items, http: r.status });
+    } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
+  }
+  setInterval(() => void drive(), 300_000).unref();
+  // Auto-Equip: Teile, die schon im Inventar des Charakters liegen, werden angelegt (nur bei enabled, nicht dryRun, autoEquip).
+  const equipTried = new Map<string, number>();
+  async function equipDrive() {
+    try {
+      const farm = load().farm;
+      if (!farm.enabled || farm.dryRun || !farm.autoEquip) return;
+      const base = `http://127.0.0.1:${port}`;
+      const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, any>;
+      const now = Date.now();
+      const headers = { "Content-Type": "application/json", Origin: base };
+      for (const act of planEquips((await computeNeeds()).rows)) {
+        if (act.kind !== "equip" || !safeToEquip(state, act.character)) continue;
+        const key = `${act.character}|${act.slot}|${act.item}|${act.level}`;
+        if (now - (equipTried.get(key) || 0) < 3 * 60_000) continue;
+        const held = (state.characters?.[act.character]?.items || []).map((e: any) => e?.item).find((it: any) => it && it.name === act.item && (it.level ?? 0) === act.level && !it.l);
+        if (!held) continue;
+        equipTried.set(key, now);
+        const r = await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: act.character, type: "equip", item: held }) });
+        note("equip", { character: act.character, slot: act.slot, item: act.item, level: act.level, http: r.status });
+      }
+    } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
+  }
+  setInterval(() => void equipDrive(), 120_000).unref();
+  // Haendler-Routine: verteilen, upgraden, compounden. Nur mit Farm-Schalter an UND autoMerchant; je Schritt hoechstens alle 30 Minuten.
+  const merchantTried = new Map<string, number>();
+  async function merchantDrive() {
+    try {
+      const farm = load().farm;
+      if (!farm.enabled || !farm.autoMerchant) return;
+      const base = `http://127.0.0.1:${port}`;
+      const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, any>;
+      const merchant = state.merchantCharacter as string | undefined;
+      if (!merchant) return;
+      // Regeln und Kaufauftraege aendern nur Einstellungen und duerfen immer gesetzt werden. Koerperliche Schritte (holen, uebergeben, Scroll) nur bei freiem Haendler und ohne Reise.
+      const busy = (state.merchantQueue || []).length > 3 || !!state.merchantCurrent || (() => { const cv = state.activeConvoy; return !!cv && !(cv.epoch && Date.now() - cv.epoch > 20 * 60_000); })();
+      const now = Date.now();
+      const headers = { "Content-Type": "application/json", Origin: base };
+      let sent = 0;
+      const decide = await liveDecider({ root, base, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
+      // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
+      let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
+      const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
+      for (const step of planMerchant((await computeNeeds()).rows, state, decide)) {
+        const body = stepCommand(step);
+        if (!body || sent >= 8) continue;
+        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) continue;
+        // Bereits vorgemerkte Abholungen nicht doppelt senden.
+        if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) continue;
+        const key = JSON.stringify(body);
+        if (now - (merchantTried.get(key) || 0) < 4 * 60_000) continue;
+        let times = 1;
+        if (step.kind === "buy") {
+          const price = Number((gameItems()[step.item.name] as { g?: number } | undefined)?.g) || 0;
+          const pending = ((state.purchases?.[merchant] || []) as any[]).filter((x) => x.name === step.item.name).length;
+          times = price > 0 ? Math.min(step.count, Math.floor(budget / price)) : 0;
+          if (times < 1) continue;
+          budget -= times * price;
+        }
+        merchantTried.set(key, now);
+        let status = 0;
+        for (let n = 0; n < times; n++) status = (await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify(body) })).status;
+        // Neue Auto-Upgrade-Regel: Menge gleich der Zahl der Bedarfe (der Standard waere unbegrenzt); danach bestimmt der Nutzer die Menge.
+        if (step.kind === "upgradeRule" && status === 200 && step.quantity > 0)
+          await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: step.character, type: "update-auto-upgrade-rule", ruleKey: `${step.item.name}@+0`, tiers: step.tiers, quantity: step.quantity }) });
+        sent += 1;
+        note("merchant", { step: step.kind, target: step.target, item: "item" in step ? step.item : step.kind === "rule" ? step.rule : undefined, times, why: step.why, http: status });
+      }
+    } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
+  }
+  setTimeout(() => void merchantDrive(), 120_000).unref();
+  setInterval(() => void merchantDrive(), 300_000).unref();
+  // Andrang (nur Anzeige): alle 30 s festhalten, was die Kaempfer an fremden Spielern um sich sehen.
+  const crowdFile = path.join(data, "gear-crowd.json");
+  function readCrowd(): CrowdSample[] { try { return JSON.parse(readFileSync(crowdFile, "utf8")) as CrowdSample[]; } catch { return []; } }
+  async function crowdView() {
+    const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
+    const now = Date.now();
+    const crowd = observeCrowd(state, now);
+    let history = readCrowd();
+    if (!crowd) return { now: null, history: history.length, alternatives: [] };
+    const avg = averagePlayers(history, crowd.areaId, now);
+    const focus: string | undefined = (state.monsterFocus || [])[0] || Object.entries(crowd.monsters).sort((a, b) => b[1] - a[1])[0]?.[0];
+    return {
+      now: { ...crowd, level: crowdLevel(crowd.players.length), avgPlayers30min: avg.avg, samples: avg.samples },
+      monster: focus || null,
+      alternatives: focus ? alternatives(state, focus, history, now, crowd.areaId) : [],
+    };
+  }
+  async function crowdSample() {
+    try {
+      const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
+      const crowd = observeCrowd(state, Date.now());
+      if (crowd) writeJson(crowdFile, addCrowdSample(readCrowd(), crowd));
+    } catch { /* Host noch nicht bereit */ }
+  }
+  setInterval(() => void crowdSample(), 30_000).unref();
+  let needsCache: { at: number; value: unknown } | null = null;
+
+  /** Spielversion nicht fest verdrahten: hoechste Nummer unter .caracal/game_files. */
+  function gameItems(): GameItems {
+    if (items) return items;
+    try {
+      const base = path.join(root, ".caracal/game_files");
+      const version = readdirSync(base).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a))[0];
+      const box: { G?: { items?: GameItems } } = { G: {} };
+      vm.createContext(box);
+      vm.runInContext(readFileSync(path.join(base, version!, "data.js"), "utf8"), box);
+      items = box.G?.items || {};
+    } catch { items = {}; }
+    return items!;
+  }
+  function load(): GearSettings {
+    if (settings) return settings;
+    try { settings = normalizeSettings(JSON.parse(readFileSync(file, "utf8"))); } catch { settings = normalizeSettings(null); }
+    return settings;
+  }
+  function save(next: GearSettings) {
+    mkdirSync(data, { recursive: true });
+    if (existsSync(file)) copyFileSync(file, file + ".bak");
+    const tmp = file + ".tmp";
+    writeFileSync(tmp, JSON.stringify(next, null, 2));
+    renameSync(tmp, file);
+    settings = next;
+  }
+  async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+    let text = ""; for await (const chunk of req) text += chunk;
+    try { return JSON.parse(text || "{}"); } catch { return {}; }
+  }
+  return {
+    async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+      if (pathname === "/eagle/gear-crowd") {
+        res.setHeader("Content-Type", "application/json");
+        try { res.end(JSON.stringify(await crowdView())); } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
+        return true;
+      }
+      if (pathname === "/eagle/gear-needs") {
+        res.setHeader("Content-Type", "application/json");
+        try {
+          if (!needsCache || Date.now() - needsCache.at > 60_000) needsCache = { at: Date.now(), value: await computeNeeds() };
+          const farm = load().farm;
+          const value = needsCache.value as { shopping: Parameters<typeof chooseFarmTarget>[0]; rows: Parameters<typeof planEquips>[0] };
+          const decision = chooseFarmTarget(value.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+          const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
+          res.end(JSON.stringify({ ...value, farm, decision, equips: planEquips(value.rows), merchant: planMerchant(value.rows as Parameters<typeof planMerchant>[0], live, await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem })) }));
+        } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
+        return true;
+      }
+      if (pathname !== "/eagle/gear-plan") return false;
+      needsCache = null;
+      res.setHeader("Content-Type", "application/json");
+      let outcome: { result?: unknown; error?: string } = {};
+      if (req.method === "POST") {
+        const result = apply(load(), (await body(req)) as unknown as Action);
+        if (result.error) { res.statusCode = 400; res.end(JSON.stringify({ error: result.error })); return true; }
+        if (result.changed) save(result.settings);
+        outcome = { result: result.result };
+      }
+      res.end(JSON.stringify({ ...describe(load(), { items: gameItems() }), ...outcome }));
+      return true;
+    },
+  };
+}

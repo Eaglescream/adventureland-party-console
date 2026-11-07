@@ -1,0 +1,158 @@
+// Live-Bedarf: holt den Dashboard-Zustand und die Spieldaten, baut den Router und rechnet computeNeeds.
+// Ergebnis wird 60 s zwischengespeichert (der Zustand ist gross).
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { computeNeeds, type CharacterView, type NeedsResult, type StockItem } from "../../runtime/gear-plan/needs.ts";
+import { goldPerHour } from "../../runtime/gear-plan/rates.ts";
+import { measuredKph, type KillLedger } from "../../runtime/gear-plan/kills.ts";
+import { levelCost } from "../../runtime/gear-plan/levels.ts";
+import { decideStep, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
+import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-plan/sources.ts";
+import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
+
+type AnyObj = Record<string, any>;
+let gameData: AnyObj | null = null;
+function loadG(root: string): AnyObj {
+  if (gameData) return gameData;
+  const base = path.join(root, ".caracal/game_files");
+  const version = readdirSync(base).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a))[0]!;
+  const box: { G?: AnyObj } = { G: {} };
+  vm.createContext(box);
+  vm.runInContext(readFileSync(path.join(base, version, "data.js"), "utf8"), box);
+  return (gameData = box.G || {});
+}
+
+export interface Party { chars: CharacterView[]; stock: StockItem[]; fighters: CharacterView[]; luck: number; parallel: number }
+
+/** Charaktere aus dem Dashboard-Zustand. Kaempfer sind nur die aktuell laufenden Charaktere (alte Abbilder liefern nur Bestand). */
+export function readParty(state: AnyObj, G: AnyObj): Party {
+  const snaps: AnyObj = state.characterSnapshots || {};
+  const live: AnyObj = state.characters || {};
+  const chars: CharacterView[] = [];
+  const stock: StockItem[] = [];
+  const luckList: number[] = [];
+  for (const name of new Set([...Object.keys(snaps), ...Object.keys(live)])) {
+    const c = (live[name]?.slots && Object.keys(live[name].slots).length ? live[name] : snaps[name]) || live[name];
+    const src = snaps[name] || c;
+    const ctype = c?.ctype || src?.ctype;
+    if (!ctype) continue;
+    const slots: CharacterView["slots"] = {};
+    for (const key of SLOT_KEYS) { const it = c?.slots?.[key]?.item; if (it?.name) slots[key] = { name: it.name, level: it.level ?? 0 }; }
+    chars.push({ name, ctype, level: c?.level || src?.level || 1, slots });
+    if (live[name] && ctype !== "merchant" && Number(c?.luck)) luckList.push(Number(c.luck));
+    for (const entry of (src?.items || c?.items || []) as AnyObj[]) {
+      const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: name });
+    }
+  }
+  for (const [pack, list] of Object.entries((state.bank?.packs || {}) as AnyObj))
+    for (const entry of (list || []) as AnyObj[]) { const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: `Bank ${pack}` }); }
+  luckList.sort((a, b) => a - b);
+  const fighters = chars.filter((c) => c.ctype !== "merchant" && live[c.name]);
+  // Gleichzeitig getroffene Ziele je Kaempfer aus den Faehigkeiten, die er schon hat (Level, bei Rogue zusaetzlich Knife Belt).
+  const skills: AnyObj = G.skills || {};
+  const worn = (c: CharacterView, name: string) => Object.values(c.slots).some((s) => s?.name === name);
+  const targetsOf = (c: CharacterView): number => {
+    const has = (id: string) => Number(skills[id]?.level) <= c.level;
+    if (c.ctype === "ranger") return has("5shot") ? 5 : has("3shot") ? 3 : 1;
+    if (c.ctype === "rogue") return has("fanofknives") && worn(c, "knifebelt") ? 5 : 1;
+    if (c.ctype === "mage") return has("cburst") ? 3 : 1;
+    return 1;
+  };
+  return {
+    chars, stock, fighters,
+    luck: luckList.length ? luckList[Math.floor(luckList.length / 2)]! : 100,
+    parallel: Math.max(1, fighters.reduce((sum, c) => sum + targetsOf(c), 0)),
+  };
+}
+
+export function gameData2(root: string): AnyObj { return loadG(root); }
+
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+  const G = loadG(opts.root);
+  const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
+  const { chars, stock, fighters, luck, parallel } = readParty(state, G);
+  let dps = 1871;
+  try { dps = Number(JSON.parse(readFileSync(path.join(opts.data, "xp-ranking.json"), "utf8")).dps) || dps; } catch { /* Rueckfall */ }
+  const catalog = new Map<string, AnyObj>(((state.merchantCatalog?.allItems || []) as AnyObj[]).map((e) => [e.id, e]));
+  const bestiary = new Map<string, Bestiary>(((state.bestiaryCatalog || []) as Bestiary[]).map((e) => [e.id, e]));
+  const gold = goldPerHour(opts.ledger, Date.now());
+  const history: AnyObj = state.standPriceHistory || {};
+  const scrollPrice = (id: string): number | null => {
+    const vendor = Number(G.items?.[id]?.g) > 0 && Object.values(G.npcs || {}).some((n: any) => Array.isArray(n?.items) && n.items.includes(id)) ? Number(G.items[id].g) : null;
+    const market = Number(history[id]?.marketLow) > 0 ? Number(history[id].marketLow) : null;
+    const prices = [vendor, market].filter((x): x is number => x != null);
+    return prices.length ? Math.min(...prices) : null;
+  };
+  const levelTables = {
+    upgrades: G.upgrades || {}, compounds: G.compounds || {},
+    grades: (item: string) => G.items?.[item]?.grades as number[] | undefined,
+    kind: (item: string) => (G.items?.[item]?.compound ? "compound" as const : G.items?.[item]?.upgrade ? "upgrade" as const : null),
+    scrollGold: (kind: "upgrade" | "compound", grade: number) => scrollPrice(kind === "compound" ? `cscroll${grade}` : `scroll${grade}`),
+  };
+  const now = Date.now();
+  const route = createRouter({
+    parallel,
+    measuredKph: (monster) => { const m = measuredKph(opts.kills, monster, parallel, now); return m ? { perHour: m.perHour, kills: m.kills } : null; },
+    // Marktpreis als Quelle fuer Grundteile nur, wenn das guenstigste Angebot Stufe 0 ist (sonst waere es ein anderes Teil).
+    marketPrice: (item) => { const h = history[item]; const price = Number(h?.marketLow); return price > 0 && !(Number(h.marketLowLevel) > 0) ? { gold: price, level: 0 } : null; },
+    seasonal: (item) => (G.items?.[item]?.set === "holidays" ? "Saisonteil: nur zur Weihnachtszeit regulaer erhaeltlich, sonst Markt" : null),
+    drops: (item) => (catalog.get(item)?.meta?.world?.drops || []) as DropRow[],
+    bestiary, craft: G.craft || {}, dps, luck, rollers: Math.max(1, Math.min(3, fighters.length || 3)), goldPerHour: gold.value,
+    shopPrice: (item) => {
+      for (const npc of Object.values(G.npcs || {}) as AnyObj[]) if (Array.isArray(npc?.items) && npc.items.includes(item) && Number(G.items?.[item]?.g) > 0) return Number(G.items[item].g);
+      return null;
+    },
+  });
+  // Teiletyp je Slot (ohne Waffen): nur dafuer gibt es Uebergangsteile fuer leere Slots.
+  const SLOT_TYPE: Record<string, string> = { helmet: "helmet", chest: "chest", pants: "pants", shoes: "shoes", gloves: "gloves", ring1: "ring", ring2: "ring", belt: "belt", earring1: "earring", earring2: "earring", amulet: "amulet", cape: "cape", orb: "orb" };
+  const fitsSlot = (item: string, slot: string, ctype: string): boolean => {
+    const def = G.items?.[item];
+    if (!def || !SLOT_TYPE[slot] || def.type !== SLOT_TYPE[slot]) return false;
+    return !Array.isArray(def.class) || def.class.includes(ctype);
+  };
+  const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: opts.assignments, stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
+    levelCost: (item, from, to, owned) => {
+      // Hochrechnung ist in Stunden linear im Preis des Grundteils: mit Grundpreis 0 bleibt nur der Anteil der Schriftrollen.
+      const r = levelCost(levelTables, item, from, to, 0, gold.value, owned);
+      return { copies: r.copies, scrollHours: r.hours, kind: r.kind, feasible: r.feasible };
+    },
+    directBuy: (item, level) => { const h = history[item]; const price = Number(h?.marketLow); const got = Number(h?.marketLowLevel) || 0; return price > 0 && got >= level ? { hours: price / gold.value, gold: price, level: got } : null; },
+    marketHours: (item) => { const h = Number(history[item]?.marketLow); return h > 0 ? h / gold.value : null; } });
+  const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
+  return { ...result, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
+}
+
+/** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */
+export async function liveDecider(opts: { root: string; base: string; ledger: { samples: { at: number; gold: number }[] }; maxHoursPerItem: number }): Promise<(item: string, level: number) => Decision | null> {
+  const G = loadG(opts.root);
+  const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
+  const history: AnyObj = state.standPriceHistory || {};
+  const gold = goldPerHour(opts.ledger, Date.now());
+  const vendor = (id: string): number | null => (Number(G.items?.[id]?.g) > 0 && Object.values(G.npcs || {}).some((n: any) => Array.isArray(n?.items) && n.items.includes(id)) ? Number(G.items[id].g) : null);
+  const market = (id: string): number | null => (Number(history[id]?.marketLow) > 0 ? Number(history[id].marketLow) : null);
+  const scrollGold = (kind: "upgrade" | "compound", grade: number) => { const id = kind === "compound" ? `cscroll${grade}` : `scroll${grade}`; const prices = [vendor(id), market(id)].filter((x): x is number => x != null); return prices.length ? Math.min(...prices) : null; };
+  const tables = { upgrades: G.upgrades || {}, compounds: G.compounds || {}, grades: (i: string) => G.items?.[i]?.grades as number[] | undefined,
+    kind: (i: string) => (G.items?.[i]?.compound ? "compound" as const : G.items?.[i]?.upgrade ? "upgrade" as const : null), scrollGold };
+  // Primling steht nominal viel zu niedrig in den Spieldaten (480.000); am Markt kostet er rund 5 Mio.
+  const offeringPrice = (id: OfferingId): number | null => market(id) ?? (id === "offeringp" ? 5_000_000 : Number(G.items?.[id]?.g) || null);
+  // Echter Marktpreis auf genau dieser Stufe (ein Angebot).
+  const listed = (item: string) => (level: number): number | null => { const h = history[item]; return Number(h?.marketLow) > 0 && Number(h.marketLowLevel) === level ? Number(h.marketLow) : null; };
+  const chain = (item: string) => (level: number): number | null => {
+    // Marktpreis nur als Grundpreis, wenn das guenstigste Angebot Stufe 0 ist (sonst ein hoeher gestuftes Teil); sonst Laden/Nominalwert.
+    const h0 = history[item];
+    const prices = [Number(h0?.marketLow) > 0 && !(Number(h0.marketLowLevel) > 0) ? Number(h0.marketLow) : null, vendor(item), Number(G.items?.[item]?.g) || null].filter((x): x is number => x != null && x > 0);
+    const base = prices.length ? Math.min(...prices) : null;
+    if (base == null) return null;
+    if (level <= 0) return base;
+    const r = levelCost(tables, item, 0, level, base / gold.value, gold.value, false);
+    return r.feasible ? r.hours * gold.value : null;
+  };
+  // Wert = billigere von Angebot und Herstellkosten: ein absurd hohes Angebot zaehlt nicht.
+  const value = (item: string) => (level: number): number | null => {
+    const m = listed(item)(level), k = chain(item)(level);
+    return m != null && k != null ? Math.min(m, k) : m ?? k;
+  };
+  const stock = (state.upgradeOfferingStock || {}) as Partial<Record<OfferingId, number>>;
+  return (item, level) => decideStep({ tables, item, level, offeringPrice, value: value(item), marketValue: listed(item), stock, budget: gold.value * opts.maxHoursPerItem });
+}

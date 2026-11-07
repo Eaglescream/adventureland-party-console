@@ -1,0 +1,182 @@
+// Haendler-Routine des Gearplaners (Phase 6.2): aus den Bedarfszeilen werden Auftraege fuer den Haendler.
+// Rein: liefert nur die Liste; ausgefuehrt wird sie von gear-service ueber die bestehenden Befehle (withdraw, give, auto-compound-mark).
+import type { NeedRow } from "./needs.ts";
+import { betterThanWorn, stockOf } from "./equip.ts";
+import type { Decision } from "./worth.ts";
+
+type AnyObj = Record<string, any>;
+export type MerchantStep =
+  | { kind: "withdraw"; character: string; target: string; item: { name: string; level: number }; pack: string; slot: number; upgradeTiers?: number; why: string }
+  | { kind: "give"; character: string; target: string; item: { name: string; level: number }; slot: number; why: string }
+  | { kind: "compound"; character: string; target: string; item: { name: string; level: number }; targetTier: number; why: string }
+  | { kind: "rule"; character: string; target: string; rule: { name: string; floor: number; ceiling: number; offering: string; required: false }; why: string }
+  | { kind: "upgradeMark"; character: string; target: string; item: { name: string; level: number }; slot: number; tiers: number; why: string }
+  | { kind: "upgradeRule"; character: string; target: string; item: { name: string; level: number }; tiers: number; quantity: number; why: string }
+  | { kind: "upgradeRuleUpdate"; character: string; target: string; ruleKey: string; tiers: number; why: string }
+  | { kind: "buy"; character: string; target: string; item: { name: string }; count: number; why: string }
+  | { kind: "collect"; character: string; target: string; item: { name: string; level: number }; why: string }
+  | { kind: "stat"; character: string; target: string; slot: number; item: AnyObj; statType: string; why: string }
+  | { kind: "note"; target: string; item: string; why: string };
+/** Bewertet einen Schritt (Offering-Check); fehlt er, wird nicht geprueft. */
+export type Decide = (item: string, level: number) => Decision | null;
+
+const same = (it: AnyObj | null | undefined, name: string, level: number) => !!it && it.name === name && (it.level ?? 0) === level && !it.l && !it.b;
+const MAX_UPGRADE = 13;
+/** Hauptattribut je Klasse (Stat-Scroll vor der Auslieferung). */
+export const PRIMARY_STAT: Record<string, string> = { warrior: "str", paladin: "str", rogue: "dex", ranger: "dex", mage: "int", priest: "int" };
+
+function find(state: AnyObj, merchant: string, name: string, level: number, used: Set<string>): { where: "merchant"; slot: number } | { where: "bank"; pack: string; slot: number } | null {
+  for (const e of (state.characters?.[merchant]?.items || []) as (AnyObj | null)[]) {
+    if (e && same(e.item, name, level) && !used.has(`m:${e.slot}`)) return { where: "merchant", slot: e.slot };
+  }
+  const packs: AnyObj = state.bankSnapshot?.packs || state.bank?.packs || {};
+  for (const [pack, list] of Object.entries(packs)) {
+    for (const e of (list || []) as (AnyObj | null)[]) if (e && same(e.item, name, level) && !used.has(`${pack}:${e.slot}`)) return { where: "bank", pack, slot: e.slot };
+  }
+  return null;
+}
+
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): MerchantStep[] {
+  const merchant: string | undefined = state.merchantCharacter;
+  if (!merchant) return [];
+  const out: MerchantStep[] = [];
+  const used = new Set<string>();
+  const marked = new Set<string>();
+  const autos: AnyObj[] = state.autoCompounds?.[merchant] || [];
+  const buyMarked = new Set<string>();
+  for (const row of rows) {
+    // Laden-Teile, die auf eine Stufe sollen: Auto-Upgrade-Regel auf +0, Zielstufe = getragene Stufe + 1 (hoechstens das Planziel), Menge = Zahl der Bedarfe.
+    if (row.character !== merchant && row.status === "farm" && row.route?.kind === "npc" && row.level > 0 && row.steps?.kind === "upgrade" && row.steps.feasible && !row.stock) {
+      const key = `${row.item}@+0`;
+      const sameWorn = row.worn && row.worn.name === row.item ? row.worn.level : null;
+      const tierOf = (r: NeedRow) => Math.max(1, Math.min(r.level, MAX_UPGRADE, r.worn && r.worn.name === r.item ? r.worn.level + 1 : 5));
+      // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die hoechste Zielstufe, sonst wuerde die Regel hin und her springen.
+      const tiers = Math.max(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
+      const rule = (state.autoUpgradeMarks?.[merchant] || {})[key];
+      const ruleTiers = Number(rule && typeof rule === "object" ? rule.tiers : rule);
+      const wanted = rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock).length;
+      if (rule === undefined && !buyMarked.has(`r:${key}`)) {
+        buyMarked.add(`r:${key}`);
+        out.push({ kind: "upgradeRule", character: merchant, target: row.character, item: { name: row.item, level: 0 }, tiers, quantity: wanted, why: `${row.item}: Auto-Upgrade +0 -> +${tiers}, Menge ${wanted} (${row.character} ${row.slot}, getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
+      } else if (rule !== undefined && ruleTiers !== tiers && !buyMarked.has(`u:${key}`)) {
+        // Zielstufe folgt dem Getragenen; die Menge bleibt, wie du sie eingestellt hast.
+        buyMarked.add(`u:${key}`);
+        out.push({ kind: "upgradeRuleUpdate", character: merchant, target: row.character, ruleKey: key, tiers, why: `${row.item}: Zielstufe der Regel +${ruleTiers} -> +${tiers} (getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
+      }
+      // Offering je Stufe, wo es sich lohnt (billige Teile bekommen keins).
+      const offeringRules: AnyObj[] = state.upgradeOfferingRules || [];
+      for (let l = 0; l < tiers && decide; l++) {
+        const verdict = decide(row.item, l);
+        const covered = offeringRules.some((r) => r.name === row.item && Number(r.floor) <= l && Number(r.ceiling) >= l + 1) || buyMarked.has(`o:${row.item}@${l}`);
+        if (!verdict?.ok || !verdict.offering || covered) continue;
+        buyMarked.add(`o:${row.item}@${l}`);
+        out.push({ kind: "rule", character: merchant, target: row.character, rule: { name: row.item, floor: l, ceiling: l + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${row.item} +${l} -> +${l + 1}` });
+      }
+      const pending = ((state.purchases?.[merchant] || []) as AnyObj[]).filter((x) => x.name === row.item).length;
+      const have = ((state.characters?.[merchant]?.items || []) as AnyObj[]).filter((e) => e && e.item?.name === row.item && (e.item.level ?? 0) === 0).length;
+      // Nur so viele Grundteile, wie die Regel Bedarfe hat (Menge), abzueglich dem, was schon da oder bestellt ist.
+      const missing = Math.max(0, (Number(rule && typeof rule === "object" ? rule.quantity : 0) > 0 ? Number((rule as AnyObj).quantity) : wanted) - pending - have);
+      if (missing > 0 && !buyMarked.has(`b:${row.item}`)) {
+        buyMarked.add(`b:${row.item}`);
+        out.push({ kind: "buy", count: missing, character: merchant, target: row.character, item: { name: row.item }, why: `${row.item} im Laden kaufen fuer ${row.character} (${row.slot})` });
+      }
+      continue;
+    }
+    if (row.character === merchant) continue;
+    const handout = stockOf(row);
+    if (!row.stock && !handout) continue;
+    const { name, level } = (handout || row.stock)!;
+    if (handout && handout.where !== row.character) {
+      const at = find(state, merchant, name, level, used);
+      const item = { name, level };
+      if (at?.where === "merchant") {
+        // Vor der Auslieferung das Stat-Scroll des Plans (sonst Hauptattribut der Klasse) aufbringen, wenn das Teil Stats annimmt.
+        const entry = ((state.characters?.[merchant]?.items || []) as AnyObj[]).find((e) => e && e.slot === at.slot);
+        const want = row.statType || PRIMARY_STAT[row.ctype || ""];
+        if (want && entry && Number(entry.meta?.definition?.stat) && !entry.item.stat_type) {
+          used.add(`m:${at.slot}`);
+          const pending = ((state.statScrolls?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot);
+          if (!pending) out.push({ kind: "stat", character: merchant, target: row.character, slot: at.slot, item: entry.item, statType: want, why: `${name} +${level}: ${want}-Scroll vor der Auslieferung an ${row.character}` });
+          continue;
+        }
+        used.add(`m:${at.slot}`); out.push({ kind: "give", character: merchant, target: row.character, item, slot: at.slot, why: `${name} +${level} liegt beim Haendler, ${row.character} braucht es (${row.slot})` }); }
+      else if (at?.where === "bank") { used.add(`${at.pack}:${at.slot}`); out.push({ kind: "withdraw", character: merchant, target: row.character, item, pack: at.pack, slot: at.slot, why: `${name} +${level} aus der Bank fuer ${row.character} (${row.slot})` }); }
+      else out.push({ kind: "note", target: row.character, item: name, why: `${name} +${level} liegt bei ${handout.where}, nicht beim Haendler oder in der Bank` });
+    } else if (row.stock && row.status === "upgrade" && !betterThanWorn(row)) {
+      const item = { name, level };
+      if (row.steps?.kind === "upgrade") {
+        const at = find(state, merchant, name, level, used);
+        // Eine Stufe nach der anderen, immer ueber das Getragene hinaus: das getragene Teil wird nie riskiert, nach dem Erfolg wird getauscht.
+        const worn = row.worn && row.worn.name === name ? row.worn.level : 0;
+        const tiers = Math.min(row.level, MAX_UPGRADE, Math.max(worn, level) + 1) - level;
+        const verdict = decide?.(name, level) ?? null;
+        if (verdict && !verdict.ok) { out.push({ kind: "note", target: row.character, item: name, why: `${name} +${level} -> +${level + 1} lohnt nicht: ${verdict.reason}` }); continue; }
+        const rules: AnyObj[] = state.upgradeOfferingRules || [];
+        const covered = rules.some((r) => r.name === name && Number(r.floor) <= level && Number(r.ceiling) >= level + 1);
+        if (verdict?.offering && !covered && at?.where === "bank" && tiers > 0)
+          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: level, ceiling: level + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${name} +${level} -> +${level + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe)` });
+        // Reserveteil liegt schon im Beutel des Haendlers: direkt zum Upgrade markieren (ohne den Umweg ueber die Bank).
+        if (at?.where === "merchant" && tiers > 0) {
+          const marked = ((state.upgrades?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot);
+          used.add(`m:${at.slot}`);
+          if (!marked) out.push({ kind: "upgradeMark", character: merchant, target: row.character, item, slot: at.slot, tiers, why: `${name} +${level} -> +${level + tiers} (Reserve beim Haendler, ${row.character} ${row.slot})` });
+          continue;
+        }
+        if (at?.where === "bank" && tiers > 0) { used.add(`${at.pack}:${at.slot}`); out.push({ kind: "withdraw", character: merchant, target: row.character, item, pack: at.pack, slot: at.slot, upgradeTiers: tiers, why: `${name} +${level} -> +${level + tiers} (Upgrade, ${row.character} ${row.slot})` }); }
+        else out.push({ kind: "note", target: row.character, item: name, why: `${name} +${level} soll auf +${row.level}, liegt aber nicht in der Bank` });
+      } else if (row.steps?.kind === "compound") {
+        const have = autos.find((a) => a.name === name);
+        // Offering-Regeln je Stufe (der Compound selbst laeuft auch ohne Offering weiter, wenn es sich nicht lohnt).
+        const rules: AnyObj[] = state.upgradeOfferingRules || [];
+        for (let l = level; l < row.level && decide; l++) {
+          const verdict = decide(name, l);
+          const covered = rules.some((r) => r.name === name && Number(r.floor) <= l && Number(r.ceiling) >= l + 1) || marked.has(`${name}@${l}`);
+          if (!verdict?.ok || !verdict.offering || covered) continue;
+          marked.add(`${name}@${l}`);
+          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: l, ceiling: l + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${name} +${l} -> +${l + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe)` });
+        }
+        if (!(have && Number(have.targetTier) >= row.level) && !marked.has(name)) {
+          marked.add(name);
+          out.push({ kind: "compound", character: merchant, target: row.character, item, targetTier: row.level, why: `${name} per Auto-Compound auf +${row.level} (${row.character} ${row.slot})` });
+        }
+      }
+    }
+  }
+  // Gedroppte oder gecraftete Planteile in den Beuteln der Kaempfer, die noch unter der Zielstufe liegen und nicht gleich angelegt werden:
+  // per Auto-Markierung zum Haendler holen, damit sie dort hochgestuft werden koennen.
+  const wantedLevel = new Map<string, number>();
+  for (const row of rows) if (row.item && row.status !== "ok" && row.status !== "ignored" && row.status !== "later") wantedLevel.set(row.item, Math.max(wantedLevel.get(row.item) || 0, row.level));
+  const equipping = new Set(rows.filter((r) => { const x = stockOf(r); return !!x && x.where === r.character; }).map((r) => `${r.character}|${stockOf(r)!.name}|${stockOf(r)!.level}`));
+  const collectMarks: AnyObj = (state.autoItemMarks?.[merchant] as AnyObj) || {};
+  for (const [owner, ch] of Object.entries((state.characters || {}) as AnyObj)) {
+    if (owner === merchant) continue;
+    for (const e of (ch.items || []) as (AnyObj | null)[]) {
+      const it = e?.item;
+      if (!it || it.l || it.b || !wantedLevel.has(it.name)) continue;
+      const lvl = Number(it.level) || 0;
+      if (lvl >= (wantedLevel.get(it.name) ?? 0) || equipping.has(`${owner}|${it.name}|${lvl}`)) continue;
+      const key = `${it.name}@+${lvl}`;
+      if (collectMarks[key] !== undefined || (lvl === 0 && collectMarks[it.name] !== undefined) || marked.has(`c:${key}`)) continue;
+      marked.add(`c:${key}`);
+      out.push({ kind: "collect", character: merchant, target: owner, item: { name: it.name, level: lvl }, why: `${it.name} +${lvl} bei ${owner}: automatisch zum Haendler holen (zum Hochstufen)` });
+    }
+  }
+  return out;
+}
+
+/** Befehlskoerper fuer POST /party-api/command. */
+export function stepCommand(step: MerchantStep): AnyObj | null {
+  switch (step.kind) {
+    case "withdraw": return { character: step.character, type: "withdraw", item: step.item, pack: step.pack, slot: step.slot, ...(step.upgradeTiers ? { upgradeTiers: step.upgradeTiers } : {}) };
+    case "give": return { character: step.character, type: "give", item: step.item, slot: step.slot, target: step.target, equipOnDelivery: true };
+    case "upgradeMark": return { character: step.character, type: "upgrade-mark", slot: step.slot, item: step.item, tiers: step.tiers };
+    case "upgradeRuleUpdate": return { character: step.character, type: "update-auto-upgrade-rule", ruleKey: step.ruleKey, tiers: step.tiers };
+    case "upgradeRule": return { character: step.character, type: "auto-upgrade-mark", item: step.item, slot: -1, tiers: step.tiers };
+    case "buy": return { character: step.character, type: "buy-copy", item: step.item };
+    case "collect": return { character: step.character, type: "auto-item-mark", item: step.item, mode: "merchant", action: "set" }
+    case "stat": return { character: step.character, type: "stat-scroll-mark", slot: step.slot, item: step.item, statType: step.statType };
+    case "rule": return { character: step.character, type: "upgrade-offering-rule", rule: step.rule };
+    case "compound": return { character: step.character, type: "auto-compound-mark", item: step.item, targetTier: step.targetTier };
+    default: return null;
+  }
+}
