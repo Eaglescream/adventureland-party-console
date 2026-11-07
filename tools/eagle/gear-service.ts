@@ -120,8 +120,8 @@ export function createGearService(root: string, data: string, port = 3010) {
       for (const act of planEquips((await computeNeeds()).rows)) {
         if (act.kind !== "equip" || !safeToEquip(state, act.character)) continue;
         const key = `${act.character}|${act.slot}|${act.item}|${act.level}`;
-        if (now - (equipTried.get(key) || 0) < 3 * 60_000) continue;
-        if (now - (recentGive.get(`${act.character}|${act.item}`) || 0) < 8 * 60_000) continue;
+        if (now - (equipTried.get(key) || 0) < 90_000) continue;
+        if (now - (recentGive.get(`${act.character}|${act.item}`) || 0) < 3 * 60_000) continue;
         const held = (state.characters?.[act.character]?.items || []).map((e: any) => e?.item).find((it: any) => it && it.name === act.item && (it.level ?? 0) === act.level && !it.l);
         if (!held) continue;
         equipTried.set(key, now);
@@ -130,7 +130,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       }
     } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
   }
-  setInterval(() => void equipDrive(), 120_000).unref();
+  setInterval(() => void equipDrive(), 45_000).unref();
   // Haendler-Routine: verteilen, upgraden, compounden. Nur mit Farm-Schalter an UND autoMerchant; je Schritt hoechstens alle 30 Minuten.
   const merchantTried = new Map<string, number>();
   async function merchantDrive() {
