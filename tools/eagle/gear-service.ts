@@ -142,14 +142,16 @@ export function createGearService(root: string, data: string, port = 3010) {
       const busy = (state.merchantQueue || []).length > 3 || !!state.merchantCurrent || (() => { const cv = state.activeConvoy; return !!cv && !(cv.epoch && Date.now() - cv.epoch > 20 * 60_000); })();
       const now = Date.now();
       const headers = { "Content-Type": "application/json", Origin: base };
-      let sent = 0;
+      let sent = 0, sentPhysical = 0;
       const decide = await liveDecider({ root, base, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
       // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
       for (const step of planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)) {
         const body = stepCommand(step);
-        if (!body || sent >= 8) continue;
+        // Einstellungsschritte (Regeln, Kaeufe, Markierungen) und koerperliche Schritte (Scroll, Abholen, Uebergeben) haben getrennte Grenzen, damit die vielen Einstellungen die Auslieferung nicht aushungern.
+        const physical = ["stat", "give", "withdraw", "equip"].includes(step.kind);
+        if (!body || (physical ? sentPhysical >= 4 : sent >= 12)) continue;
         if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) continue;
         // Bereits vorgemerkte Abholungen nicht doppelt senden.
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) continue;
@@ -169,7 +171,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         // Neue Auto-Upgrade-Regel: Menge gleich der Zahl der Bedarfe (der Standard waere unbegrenzt); danach bestimmt der Nutzer die Menge.
         if (step.kind === "upgradeRule" && status === 200 && step.quantity > 0)
           await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: step.character, type: "update-auto-upgrade-rule", ruleKey: `${step.item.name}@+0`, tiers: step.tiers, quantity: step.quantity }) });
-        sent += 1;
+        if (physical) sentPhysical += 1; else sent += 1;
         note("merchant", { step: step.kind, target: step.target, item: "item" in step ? step.item : step.kind === "rule" ? step.rule : undefined, times, why: step.why, http: status });
       }
     } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
