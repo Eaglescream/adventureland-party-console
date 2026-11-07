@@ -107,6 +107,8 @@ export function createGearService(root: string, data: string, port = 3010) {
   setInterval(() => void drive(), 300_000).unref();
   // Auto-Equip: Teile, die schon im Inventar des Charakters liegen, werden angelegt (nur bei enabled, nicht dryRun, autoEquip).
   const equipTried = new Map<string, number>();
+  // Uebergaben des Haendlers legen das Teil selbst an; Auto-Equip wartet darauf, damit sich beide nicht in die Quere kommen.
+  const recentGive = new Map<string, number>();
   async function equipDrive() {
     try {
       const farm = load().farm;
@@ -119,6 +121,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         if (act.kind !== "equip" || !safeToEquip(state, act.character)) continue;
         const key = `${act.character}|${act.slot}|${act.item}|${act.level}`;
         if (now - (equipTried.get(key) || 0) < 3 * 60_000) continue;
+        if (now - (recentGive.get(`${act.character}|${act.item}`) || 0) < 8 * 60_000) continue;
         const held = (state.characters?.[act.character]?.items || []).map((e: any) => e?.item).find((it: any) => it && it.name === act.item && (it.level ?? 0) === act.level && !it.l);
         if (!held) continue;
         equipTried.set(key, now);
@@ -171,6 +174,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         // Neue Auto-Upgrade-Regel: Menge gleich der Zahl der Bedarfe (der Standard waere unbegrenzt); danach bestimmt der Nutzer die Menge.
         if (step.kind === "upgradeRule" && status === 200 && step.quantity > 0)
           await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: step.character, type: "update-auto-upgrade-rule", ruleKey: `${step.item.name}@+0`, tiers: step.tiers, quantity: step.quantity }) });
+        if (step.kind === "give") recentGive.set(`${step.target}|${step.item.name}`, now);
         if (physical) sentPhysical += 1; else sent += 1;
         note("merchant", { step: step.kind, target: step.target, item: "item" in step ? step.item : step.kind === "rule" ? step.rule : undefined, times, why: step.why, http: status });
       }
