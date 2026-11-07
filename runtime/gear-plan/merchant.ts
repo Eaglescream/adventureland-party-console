@@ -23,6 +23,8 @@ export type Decide = (item: string, level: number) => Decision | null;
 const same = (it: AnyObj | null | undefined, name: string, level: number) => !!it && it.name === name && (it.level ?? 0) === level && !it.l && !it.b;
 const MAX_UPGRADE = 13;
 /** Hauptattribut je Klasse (Stat-Scroll vor der Auslieferung). */
+/** Ab dieser Chance (ohne Offering) gilt ein Schritt als sicher und wird ohne Zwischentausch mitgenommen. */
+export const SAFE_CHANCE = 0.9;
 export const PRIMARY_STAT: Record<string, string> = { warrior: "str", paladin: "str", rogue: "dex", ranger: "dex", mage: "int", priest: "int" };
 
 function find(state: AnyObj, merchant: string, name: string, level: number, used: Set<string>): { where: "merchant"; slot: number } | { where: "bank"; pack: string; slot: number } | null {
@@ -49,7 +51,14 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
     if (row.character !== merchant && row.status === "farm" && row.route?.kind === "npc" && row.level > 0 && row.steps?.kind === "upgrade" && row.steps.feasible && !row.stock) {
       const key = `${row.item}@+0`;
       const sameWorn = row.worn && row.worn.name === row.item ? row.worn.level : null;
-      const tierOf = (r: NeedRow) => Math.max(1, Math.min(r.level, MAX_UPGRADE, r.worn && r.worn.name === r.item ? r.worn.level + 1 : 5));
+      // Sichere Stufen (Chance ohne Offering >= SAFE_CHANCE) in einem Zug mitnehmen: eine Stufe ueber dem Getragenen ist die Untergrenze, danach geht es weiter, solange der naechste Schritt sicher ist.
+      const safe = (item: string, level: number): boolean => { const c = decide?.(item, level)?.options.find((o) => o.offering === null)?.chance; return c != null && c >= SAFE_CHANCE; };
+      const tierOf = (r: NeedRow) => {
+        const cap = Math.min(r.level, MAX_UPGRADE);
+        let t = Math.max(1, Math.min(cap, r.worn && r.worn.name === r.item ? r.worn.level + 1 : 5));
+        while (t < cap && safe(r.item, t)) t += 1;
+        return t;
+      };
       // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die hoechste Zielstufe, sonst wuerde die Regel hin und her springen.
       const tiers = Math.max(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
       const rule = (state.autoUpgradeMarks?.[merchant] || {})[key];

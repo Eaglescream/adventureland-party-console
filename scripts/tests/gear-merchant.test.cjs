@@ -138,3 +138,12 @@ test('Kauf nur so viele Grundteile wie noetig, nicht mehr als die Regelmenge',()
  assert.equal(s.find(x=>x.kind==='buy').count,2);
  assert.equal(planMerchant([r],st({purchases:{M:[{name:'coat'},{name:'coat'}]},autoUpgradeMarks:{M:{'coat@+0':{tiers:5,quantity:2}}}})).filter(x=>x.kind==='buy').length,0);
 });
+
+test('Sichere Stufen werden in einem Zug mitgenommen, riskante nicht',()=>{
+ const r={character:'R',slot:'chest',status:'farm',item:'coat',level:9,worn:{name:'coat',level:2},route:{kind:'npc',hours:0},steps:{kind:'upgrade',copies:3,scrollHours:0,feasible:true}};
+ const chance={3:0.99,4:0.95,5:0.6,6:0.3};
+ const decide=(item,l)=>({ok:true,offering:null,best:null,limit:null,reason:'',options:[{offering:null,chance:chance[l]??0.1,cost:1}]});
+ const s=planMerchant([r],st({purchases:{M:[{name:'coat'}]}}),decide);
+ assert.equal(s.find(x=>x.kind==='upgradeRule').tiers,5);
+ assert.equal(planMerchant([r],st({purchases:{M:[{name:'coat'}]}})).find(x=>x.kind==='upgradeRule').tiers,3);
+});

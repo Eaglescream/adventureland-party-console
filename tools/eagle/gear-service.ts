@@ -3,6 +3,8 @@
 // Aendert nichts an Charakteren; der Farm-Treiber folgt in einer spaeteren Phase.
 import { planMerchant, stepCommand } from "../../runtime/gear-plan/merchant.ts";
 import { addCrowdSample, alternatives, averagePlayers, crowdLevel, crowdedLongEnough, observeCrowd, pickAlternative, type CrowdSample } from "../../runtime/gear-plan/crowd.ts";
+import { rankRows } from "../../runtime/gear-plan/rank.ts";
+import { gainOfRow, loadNative } from "./gear-power.ts";
 import { planEquips, safeToEquip } from "../../runtime/gear-plan/equip.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, copyFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -145,7 +147,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
-      for (const step of planMerchant((await computeNeeds()).rows, state, decide)) {
+      for (const step of planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)) {
         const body = stepCommand(step);
         if (!body || sent >= 8) continue;
         if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) continue;
@@ -201,6 +203,19 @@ export function createGearService(root: string, data: string, port = 3010) {
   setInterval(() => void crowdSample(), 30_000).unref();
   let needsCache: { at: number; value: unknown } | null = null;
 
+  let native: ReturnType<typeof loadNative> | undefined;
+  /** Bedarfe nach Kampfwert-Zuwachs je Gold sortieren: Zeilen mit sofort anlegbarem Teil zuerst, dann der billigste Zuwachs. */
+  function ranked(rows: any[], state: any, decide?: (item: string, level: number) => { best: { cost: number } | null } | null) {
+    if (native === undefined) { try { const base = path.join(root, ".caracal/game_files"); const v = readdirSync(base).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a))[0]; native = loadNative(path.join(base, v!)); } catch { native = null; } }
+    if (!native) return rows.map((row) => ({ row, gain: 0, cost: null, priority: -1 }));
+    const n = native;
+    return rankRows(rows, (row) => gainOfRow(n, state, row), (row) => {
+      if (row.stock && (!row.worn || row.stock.level > row.worn.level)) return 0;
+      const from = row.worn && row.worn.name === row.item ? row.worn.level : 0;
+      return decide?.(row.item, from)?.best?.cost ?? null;
+    });
+  }
+
   /** Spielversion nicht fest verdrahten: hoechste Nummer unter .caracal/game_files. */
   function gameItems(): GameItems {
     if (items) return items;
@@ -246,7 +261,9 @@ export function createGearService(root: string, data: string, port = 3010) {
           const value = needsCache.value as { shopping: Parameters<typeof chooseFarmTarget>[0]; rows: Parameters<typeof planEquips>[0] };
           const decision = chooseFarmTarget(value.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
           const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
-          res.end(JSON.stringify({ ...value, farm, decision, equips: planEquips(value.rows), merchant: planMerchant(value.rows as Parameters<typeof planMerchant>[0], live, await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem })) }));
+          const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
+          const order = ranked(value.rows as any[], live, dec);
+          res.end(JSON.stringify({ ...value, farm, decision, equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec) }));
         } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
         return true;
       }
