@@ -24,6 +24,7 @@ export interface FarmingSelections {
   monsterFocusByCharacter: Record<string, string[]>;
   monsterPrioritiesByCharacter: Record<string, Record<string, number>>;
   monsterSearchRadiusByCharacter: Record<string, number>;
+  potionThresholdsByCharacter: Record<string, {hp?: number; mp?: number} | undefined>;
   farmingPolicy: string;
 }
 
@@ -32,5 +33,6 @@ export interface SavedFarmingSelections {
   monsterFocusByCharacter?: FarmingSelections["monsterFocusByCharacter"] | null;
   monsterPrioritiesByCharacter?: FarmingSelections["monsterPrioritiesByCharacter"] | null;
   monsterSearchRadiusByCharacter?: FarmingSelections["monsterSearchRadiusByCharacter"] | null;
+  potionThresholdsByCharacter?: FarmingSelections["potionThresholdsByCharacter"] | null;
   farmingPolicy?: string;
 }

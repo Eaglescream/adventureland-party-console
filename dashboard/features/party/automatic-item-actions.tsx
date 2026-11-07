@@ -3,6 +3,7 @@ import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubT
 import { ArrowRightLeft, Blender, DollarSign, Landmark, Store } from 'lucide-react';
 import { AutoActionIcon } from './auto-action-icon';
 import { UpgradeActions } from './upgrade-actions';
+import { useUpgradeOfferings } from './upgrade-offering-controls';
 import { itemMaximumLevel } from './item-maximum-level';
 import { compoundPassCost } from '@/lib/compound-cost';
 import type { InventoryEntry } from './inventory-entry';
@@ -26,6 +27,7 @@ export interface AutomaticItemActionsProps {
 
 /** Shared automatic actions for physical inventory and prospective exchange rewards. */
 export function AutomaticItemActions({ section, entry, bank, stand, npc, exchange, exchangeable, merchant, upgradeTiers, compoundTier, buyable, onCommand, onStand, onNpc }: AutomaticItemActionsProps) {
+  const offerings = useUpgradeOfferings();
   const show = (action: AutomaticItemActionsProps['section']) => !section || section === action;
   const level = Number(entry.item.level) || 0;
   const max = Math.min(7, itemMaximumLevel(entry.meta));
@@ -50,6 +52,9 @@ export function AutomaticItemActions({ section, entry, bank, stand, npc, exchang
             <span>+{tier}</span><span className="ml-auto pl-5 font-mono text-black">{cost ? `${cost.gold.toLocaleString()}g` : 'Price unavailable'}</span>
           </ContextMenuItem>;
         })}
+        <div className="mt-3 border-t border-slate-300 pt-2">
+          <ContextMenuItem disabled={!offerings} onClick={() => offerings?.select({ item: entry.item, meta: entry.meta })}>Add offering rule</ContextMenuItem>
+        </div>
       </ContextMenuSubContent>
     </ContextMenuSub>}
     {show('npc') && <ContextMenuItem onClick={onNpc}><AutoActionIcon><DollarSign /></AutoActionIcon>{npc ? 'Update auto sell to NPC…' : 'Auto sell to NPC…'}</ContextMenuItem>}

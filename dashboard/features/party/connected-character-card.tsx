@@ -1,5 +1,6 @@
 'use client';
 import { CharacterSessionControls } from './character-session-controls';
+import type { RankedMonster } from "@/lib/xp-rank";
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroupItem } from '@/components/ui/radio-group';
 import { EventSelectionControl } from './event-selection-control';
@@ -22,7 +23,7 @@ import type { CharacterCardModel, InventoryModel } from './character-card-model'
 import { XpMeter } from './xp-meter';
 import { MonsterRouteButton } from './monster-route-button';
 
-import { memo, useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { committedLiveRecord } from './live-metrics';
 import { useCharacterData } from './dashboard-live';
 import { ConnectedInventory } from './connected-inventory';
@@ -117,27 +118,73 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
     ),
     [routingFormation, name, findMonsterFor],
   );
-  // Beste XP/h-Ziele aus den Live-Werten der verbundenen Kaempfer (Stufe, Angriff, Rate, HP, Ruestung). Merchant/ohne Werte zaehlt nicht.
+  // Beste XP/h-Ziele aus den Live-Werten der EIGENEN Gruppe dieses Charakters (gameParty), nicht aus allen Chars des Kontos:
+  // sonst rechnet die Liste fremde/idle Alts mit und die Werte stehen still. Merchant/ohne Werte zaehlt nicht.
   const xpFighters = useMemo(() => {
-    // Kampfwerte stehen je Charakter in state.characters, HP und Ruestung zusaetzlich in characterSnapshots.
-    // Beides zusammenfuehren; der Merchant zaehlt nicht mit.
     const chars = (state.characters || {}) as Record<string, Partial<Char>>;
     const snaps = ((state as { characterSnapshots?: Record<string, Partial<Char>> }).characterSnapshots) || {};
+    const own = (chars[name] as { gameParty?: string[] } | undefined)?.gameParty;
+    const roster = own && own.length ? own : [...new Set([...Object.keys(chars), ...Object.keys(snaps)])];
     const party: PartyMember[] = [];
-    for (const name of new Set([...Object.keys(chars), ...Object.keys(snaps)])) {
-      const c = { ...snaps[name], ...chars[name] } as Partial<Char>;
+    for (const who of roster) {
+      const c = { ...snaps[who], ...chars[who] } as Partial<Char>;
       if (!c || c.ctype === 'merchant') continue;
       const attack = c.attack, frequency = c.frequency, maxHp = (c as { max_hp?: number }).max_hp;
       if (!attack || !frequency || !maxHp) continue;
-      party.push({ name: name, ctype: c.ctype || 'warrior', level: c.level || 1, attack, frequency, maxHp, armor: c.armor || 0, resistance: c.resistance || 0 });
+      party.push({ name: who, ctype: c.ctype || 'warrior', level: c.level || 1, attack, frequency, maxHp, armor: c.armor || 0, resistance: c.resistance || 0 });
     }
     return party;
-  }, [state.characters, (state as { characterSnapshots?: unknown }).characterSnapshots]);
-  const xpInfo = `fighters ${xpFighters.length}, catalog ${state.bestiaryCatalog?.length ?? 'none'}`;
-  const xpSuggestions = useMemo(
-    () => (state.bestiaryCatalog ? rankMonsters(state.bestiaryCatalog, xpFighters, 8) : []),
-    [state.bestiaryCatalog, xpFighters],
-  );
+  }, [state.characters, (state as { characterSnapshots?: unknown }).characterSnapshots, name]);
+  const xpInfo = `party ${xpFighters.length}, catalog ${state.bestiaryCatalog?.length ?? 'none'}`;
+  // Messwerte und letzte Entscheidung des Reglers (/eagle/xp-auto), damit die Liste zeigt, was wirklich benutzt wird.
+  const [xpAuto, setXpAuto] = useState<{ measured?: Record<string, number>; recent?: { t: string; evt: string; to?: string; id?: string; why?: string }[] } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try { const r = await fetch("/eagle/xp-auto"); if (r.ok && alive) setXpAuto(await r.json()); } catch { /* Regler nicht erreichbar */ }
+    };
+    void load();
+    const timer = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+  const xpSuggestions = useMemo(() => {
+    if (!state.bestiaryCatalog) return [];
+    // Vorrang hat die Rechnung des XP-Reglers (xp-spot): sie kennt die echte Gruppe, die Messwerte und die
+    // ortsbezogene Konkurrenz. Die Modelrechnung unten bleibt nur Rueckfall, solange keine Liste vorliegt.
+    const computed = (xpAuto as { ranking?: { list?: unknown[] } } | null)?.ranking?.list;
+    if (Array.isArray(computed) && computed.length) {
+      return (computed as { id: string; name: string; map: string; mapName?: string; score?: number; model?: number; measured?: number | null; verdict: string; comp?: number }[])
+        .map(r => ({
+          id: r.id, name: r.name, map: r.map, mapName: r.mapName,
+          spawns: 0, killsPerMin: 0, ttk: 0, danger: 0, notes: [] as string[], verdict: r.verdict as "ok" | "risky" | "too-hard",
+          xpPerHour: (r.model ?? 0) * 1e6,
+          score: (r.score ?? r.model ?? 0) * 1e6,
+          measuredXp: r.measured == null ? null : r.measured * 1e6,
+          competition: r.comp,
+        })) as unknown as RankedMonster[];
+    }
+    // Monster mit Schadensrueckstoss brauchen Reichweite >= 75, sonst blockiert die Konsole den Angriff.
+    const chars = (state.characters || {}) as Record<string, { range?: number; farmCompetition?: { monsters?: Record<string, number> } }>;
+    const minRange = xpFighters.reduce((lo, f) => Math.min(lo, chars[f.name]?.range ?? 0), Infinity);
+    const allowed = state.bestiaryCatalog.filter(
+      m => !(Number((m as { definition?: { dreturn?: number } }).definition?.dreturn || 0) > 0 && minRange < 75),
+    );
+    // Gruppenkennung wie im Regler: Klassen + Levelstufe (5er-Bloecke). Nur gleiche Gruppen werden uebertragen.
+    const sig = xpFighters.length
+      ? `${xpFighters.map(f => f.ctype).sort().join("+")}@${Math.round(xpFighters.reduce((a, f) => a + f.level, 0) / xpFighters.length / 5) * 5}`
+      : "";
+    const comp = chars[name]?.farmCompetition?.monsters || {};
+    const players = Number((chars[name]?.farmCompetition as { players?: unknown[] } | undefined)?.players?.length || 0);
+    return rankMonsters(allowed, xpFighters, 8)
+      .map((r) => {
+        const measured = sig ? xpAuto?.measured?.[`${sig}|${r.id}`] : undefined;
+        const mobs = comp[r.id];
+        const competition = mobs === undefined ? 1 : Math.max(0.2, Math.min(1, 1 - (players * 0.5) / Math.max(1, Number(mobs))));
+        const base = measured !== undefined ? measured * 1e6 : r.xpPerHour;
+        return { ...r, measuredXp: measured !== undefined ? measured * 1e6 : null, competition, score: base * competition };
+      })
+      .sort((a, b) => (b.score ?? b.xpPerHour) - (a.score ?? a.xpPerHour));
+  }, [state.bestiaryCatalog, xpFighters, xpAuto, name]);
   const onUseSuggestion = useCallback(async (id: string) => { await setFocus(name, [id]); await findMonsterFor(name, [id]); }, [setFocus, findMonsterFor, name]);
   const onMonsterFocusChange = useCallback((focus: string[]) => setFocus(name, focus), [setFocus, name]);
   const onMonsterPriorityChange = useCallback(

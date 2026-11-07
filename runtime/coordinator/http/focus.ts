@@ -62,10 +62,26 @@ export function createFocusRoute(state: FocusState, ports: FocusRoutePorts) {
     const body = requestObject(req.body),
       focus = body.monsterFocus,
       priorities = body.monsterPriorities,
-      radius = body.monsterSearchRadius;
+      radius = body.monsterSearchRadius,
+      potion = body.potionThreshold as {hp?: unknown; mp?: unknown} | undefined;
     if (!validFocus(focus)) return res.status(400).json({ error: "invalid monster focus" });
     if (!validPriorities(priorities))
       return res.status(400).json({ error: "invalid monster priorities" });
+    if (potion !== undefined && potion !== null) {
+      const name = typeof body.character === "string" ? body.character : null;
+      if (!name) return res.status(400).json({ error: "character required for potion thresholds" });
+      const clean = (value: unknown) => {
+        if (value === undefined || value === null || value === "") return undefined;
+        const number = Number(value);
+        return Number.isFinite(number) && number > 0 && number <= 1 ? number : NaN;
+      };
+      const hp = clean(potion.hp), mp = clean(potion.mp);
+      if (Number.isNaN(hp) || Number.isNaN(mp)) return res.status(400).json({ error: "potion thresholds must be between 0 and 1" });
+      const map = (state as {potionThresholdsByCharacter?: Record<string, {hp?: number; mp?: number}>}).potionThresholdsByCharacter ||= {};
+      map[name] = { hp, mp };
+      ports.persist?.();
+      return res.json({ ok: true, character: name, potionThresholds: map[name] });
+    }
     if (!validRadius(radius))
       return res.status(400).json({ error: "monster search radius must be between 1 and 10000" });
     const name = body.character ? requestText(body.character) : null;

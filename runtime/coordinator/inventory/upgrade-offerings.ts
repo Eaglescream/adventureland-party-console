@@ -4,11 +4,13 @@ import { requestObject } from '../http/contracts.ts';
 import type { CommandOutcome } from '../navigation/manual-commands.ts';
 
 export interface OfferingRulesState { upgradeOfferingRules?: UpgradeOfferingRule[] }
-interface CatalogEntry { id: string; upgradeable?: boolean; meta?: { upgradeable?: boolean; maxLevel?: number } | null }
+interface CatalogEntry { id: string; upgradeable?: boolean; compoundable?: boolean; meta?: { upgradeable?: boolean; compoundable?: boolean; maxLevel?: number } | null }
 interface State extends OfferingRulesState { merchantCatalog?: { allItems?: CatalogEntry[] } | null }
 export function offeringMaximum(state: State, name: string): number {
   const entry = state.merchantCatalog?.allItems?.find(item => item.id === name);
-  return entry?.upgradeable || entry?.meta?.upgradeable ? Number(entry.meta?.maxLevel) || 13 : 0;
+  if (entry?.upgradeable || entry?.meta?.upgradeable) return Number(entry.meta?.maxLevel) || 13;
+  // Schmuck wird compounded; die Regeln (Offering je Stufe) gelten dort genauso.
+  return entry?.compoundable || entry?.meta?.compoundable ? Number(entry.meta?.maxLevel) || 7 : 0;
 }
 export function createOfferingCommands(state: State, persist: () => void) {
   return (body: Record<string, unknown>): CommandOutcome => {

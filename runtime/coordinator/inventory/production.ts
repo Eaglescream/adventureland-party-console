@@ -256,7 +256,15 @@ function automaticOfferingGuard(state: State, body: Record<string, unknown>, nam
   if (selected?.required && body.offering !== selected.offering) throw Error('Required upgrade offering missing');
   if (body.offering && selected?.offering !== body.offering) throw Error('Upgrade offering rule changed');
 }
+/** Compounds teilen sich die Offering-Regeln mit Upgrades; eine abweichende Angabe wird abgelehnt. */
+function compoundOfferingGuard(state: State, body: Record<string, unknown>, name: string, level: number): void {
+  if (body.offering === undefined) return;
+  if (!isUpgradeOffering(body.offering)) throw Error('Invalid compound offering');
+  const selected = resolveUpgradeOffering(state.upgradeOfferingRules || [], name, level);
+  if (selected?.offering !== body.offering) throw Error('Compound offering rule changed');
+}
 function offeringGuard(state: State, body: Record<string, unknown>, name: string, level: number): void {
+  if (body.kind === 'compound') return compoundOfferingGuard(state, body, name, level);
   if (body.kind !== 'upgrade') return;
   if (body.offering !== undefined && !isUpgradeOffering(body.offering)) throw Error('Invalid upgrade offering');
   manualOfferingGuard(state, body, name, level);

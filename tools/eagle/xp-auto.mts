@@ -50,7 +50,8 @@ async function cycle() {
   if (party.length < 2) return log("skip", { why: "weniger als 2 Kämpfer mit Werten", fighters: party.length });
   const lead = chars[leader] || {};
   // Nicht eingreifen, solange Events, Rückkehr/Konvoi, Dungeons oder Monster-Hunt das Steuer haben.
-  const busy = lead.activeEvent || lead.activeEventId || s.eventReturn || s.activeConvoy || s.monsterHunt || lead.dungeon?.cave || lead.rip || !(lead.map === 'main' || lead.map === 'winterland' || lead.map === 'desertland');
+  const stale = (x: any) => x && x.epoch && Date.now() - x.epoch > 20 * 60000;
+  const busy = (s.activeConvoy && !stale(s.activeConvoy)) || lead.activeEvent || lead.activeEventId || s.monsterHunt || lead.dungeon?.cave || lead.rip || !(lead.map === 'main' || lead.map === 'winterland' || lead.map === 'desertland');
   if (busy) return log("skip", { why: "Anführer beschäftigt (Event/Konvoi/Hunt/Dungeon/tot)" });
   const ranked = rankMonsters(s.bestiaryCatalog || [], party, 40);
   const okSet = ranked.filter(r => r.verdict === "ok" || (ALLOW_RISKY && r.verdict === "risky"));
@@ -97,7 +98,7 @@ let lastCycle = 0, lastRelocate = 0;
 async function watchdog() {
   const s = await get("/state");
   const leader: string | null = s.leader, lead = leader ? s.characters?.[leader] : null;
-  if (!lead || lead.rip || s.eventReturn || s.activeConvoy || s.monsterHunt || lead.activeEvent || lead.dungeon?.cave) return;
+  if (!lead || lead.rip || (s.activeConvoy && !(s.activeConvoy.epoch && Date.now() - s.activeConvoy.epoch > 20 * 60000)) || s.monsterHunt || lead.activeEvent || lead.dungeon?.cave) return;
   const idle = lead.combat?.lastAttackAt ? (Date.now() - lead.combat.lastAttackAt) / 1000 : null;
   if (idle === null || idle < IDLE_S || Date.now() - lastRelocate < 300000) return;
   lastCycle = 0; // Zielwahl sofort neu rechnen; sie holt die Gruppe bei Bedarf zurueck

@@ -22,9 +22,20 @@ export type Verdict = "ok" | "risky" | "too-hard";
 export interface RankedMonster {
   id: string; name: string; map: string; mapName?: string; x?: number; y?: number; spawns: number;
   xpPerHour: number; killsPerMin: number; ttk: number; danger: number; verdict: Verdict; notes: string[];
+  /** Gemessene XP/h aus der Konsole (nur wenn fuer diese Gruppe genug Messzeit vorliegt). */
+  measuredXp?: number | null;
+  /** Abzug fuer fremde Spieler im Gebiet (1 = frei, kleiner = umkaempft). */
+  competition?: number;
+  /** Bewertung nach Messung und Konkurrenz; danach wird sortiert. */
+  score?: number;
 }
 
 const OVERHEAD_S = 1.2;
+// Obergrenze fuer die Kills/min. XP pro Kill ist je Monster fest (bestiary.xp plus Levelbonus),
+// also entscheidet allein die Killrate. Die Konsole misst fuer die Ranger-Gruppe ~6890 Kills/h,
+// das sind ~115/min - schwache Monster mit Tripleshot sterben im Sekundentakt. Frueher stand hier 8
+// (alte Warri/Mage/Heal-Messung an Croc); das war fuer die heutige Gruppe voellig daneben.
+const KILLS_CEILING = 120;
 const SUPPLY_USE = 0.5;
 const MAX_ATTACKERS = 3;
 const MAGICAL = new Set(["mage", "priest"]);
@@ -41,12 +52,21 @@ interface Mob { hp: number; xp: number; attack: number; frequency: number; armor
 function groupDps(party: PartyMember[], mob: Mob): number {
   return party.reduce((sum, m) => sum + m.attack * m.frequency * damageMultiplier(MAGICAL.has(m.ctype) ? mob.resistance : mob.armor), 0);
 }
-function rawXpPerHour(mob: Mob, party: PartyMember[], spawns: number): { xph: number; kills: number; ttk: number } {
-  const dps = groupDps(party, mob);
+export interface LiveRates {
+  /** Gemessener Gruppenschaden pro Sekunde aus den Konsolen-Metriken. */
+  dps?: number;
+  /** Gemessene Kills pro Stunde je Monster-ID. */
+  killsPerHour?: Record<string, number>;
+}
+
+function rawXpPerHour(mob: Mob, party: PartyMember[], spawns: number, measuredDps?: number): { xph: number; kills: number; ttk: number } {
+  // Gemessener Schaden geht vor Modellschaetzung: der echte Wert enthaelt Buffs, Skillrotation,
+  // Trefferquote und Ruestung des aktuellen Ziels und ist damit naeher an der Realitaet.
+  const dps = measuredDps && measuredDps > 0 ? measuredDps : groupDps(party, mob);
   if (dps <= 0 || mob.hp <= 0) return { xph: 0, kills: 0, ttk: Infinity };
   const ttk = mob.hp / dps + OVERHEAD_S;
   const supply = mob.respawn > 0 ? (spawns * 60) / mob.respawn : 0;
-  const kills = Math.min(60 / ttk, supply * SUPPLY_USE);
+  const kills = Math.min(60 / ttk, supply * SUPPLY_USE, KILLS_CEILING);
   return { xph: kills * 60 * mob.xp, kills, ttk };
 }
 
@@ -62,7 +82,7 @@ export const XPK = REF_XP_PER_HOUR / rawXpPerHour(REF_CROC, REF_PARTY, 6).xph;
 
 function num(x: unknown, d = 0): number { return typeof x === "number" && Number.isFinite(x) ? x : d; }
 
-export function rankMonsters(monsters: BestiaryLike[], party: PartyMember[], limit = 8): RankedMonster[] {
+export function rankMonsters(monsters: BestiaryLike[], party: PartyMember[], limit = 8, live?: LiveRates): RankedMonster[] {
   const active = party.filter(m => m.attack > 0 && m.frequency > 0);
   if (!active.length) return [];
   const tank = active.slice().sort((a, b) => b.maxHp - a.maxHp)[0];
@@ -76,7 +96,15 @@ export function rankMonsters(monsters: BestiaryLike[], party: PartyMember[], lim
     const best = recs.slice().sort((a, b) => num(b.count) - num(a.count))[0];
     const spawns = recs.filter(r => r.map === best.map).reduce((s, r) => s + num(r.count), 0);
     const mob: Mob = { hp: m.hp, xp: m.xp, attack: m.attack, frequency: num(def.frequency, 1), armor: num(def.armor), resistance: num(def.resistance), respawn: num(def.respawn), magical: def.damage_type === "magical" };
-    const r = rawXpPerHour(mob, active, spawns);
+    const r = rawXpPerHour(mob, active, spawns, live?.dps);
+    // Gemessene Killrate ist die Wahrheit fuer dieses Monster: sie ersetzt die Schaetzung komplett.
+    const measuredKills = live?.killsPerHour?.[m.id];
+    const killsMeasured = typeof measuredKills === "number" && measuredKills > 0;
+    if (killsMeasured) {
+      r.kills = measuredKills / 60;
+      r.ttk = r.kills > 0 ? 60 / r.kills : Infinity;
+      r.xph = r.kills * 60 * mob.xp;
+    }
     if (!(r.xph > 0)) continue;
     const incoming = mob.attack * mob.frequency * damageMultiplier(mob.magical ? tank.resistance : tank.armor) * MAX_ATTACKERS;
     const danger = (incoming / tank.maxHp) * 100;
@@ -84,6 +112,8 @@ export function rankMonsters(monsters: BestiaryLike[], party: PartyMember[], lim
     if (def.evasion || def.reflection || def.immune) notes.push("Sonderfaehigkeiten (Ausweichen/Reflexion/Immunitaet)");
     if (def.abilities) notes.push("Faehigkeiten: " + Object.keys(def.abilities as object).join(", "));
     if (r.kills < 60 / r.ttk - 0.01) notes.push("Nachschub begrenzt Kills");
+    if (killsMeasured) notes.push("Killrate gemessen");
+    else if (r.kills >= KILLS_CEILING - 0.01 && 60 / r.ttk > KILLS_CEILING) notes.push("Killrate gedeckelt");
     out.push({ id: m.id, name: m.name, map: best.map, mapName: best.mapName, x: best.x, y: best.y, spawns, xpPerHour: r.xph * XPK, killsPerMin: r.kills, ttk: r.ttk, danger, verdict: danger <= 2 ? "ok" : danger <= 4 ? "risky" : "too-hard", notes });
   }
   // Nur machbare (ok/riskant) nach XP/h; zu harte ganz ans Ende der Liste (nicht empfohlen).

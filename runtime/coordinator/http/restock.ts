@@ -35,6 +35,18 @@ export function createRestockRoute(
       name = body.character;
     if (!ports.owned(name)) return res.status(400).json({ error: "unknown character" });
     const policy: RestockPolicy = { hp: supply(body.hp, "hpot1", 5, 20), mp: supply(body.mp, "mpot1", 0, 0) };
+    const threshold = (value: unknown) => {
+      if (value === undefined || value === null || value === "") return undefined;
+      const number = Number(value);
+      return Number.isFinite(number) && number > 0 && number <= 1 ? number : NaN;
+    };
+    const useBelow = requestObject(body.useBelow);
+    if (body.useBelow !== undefined) {
+      const hpBelow = threshold(useBelow.hp), mpBelow = threshold(useBelow.mp);
+      if (Number.isNaN(hpBelow) || Number.isNaN(mpBelow))
+        return res.status(400).json({ error: "potion thresholds must be between 0 and 1" });
+      policy.useBelow = { hp: hpBelow, mp: mpBelow };
+    }
     const elixir = requestObject(body.elixir);
     if (elixir.item) {
       if (!validElixir(elixir.item)) return res.status(400).json({error:'Select a valid elixir'});

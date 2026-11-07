@@ -67,6 +67,7 @@ test('bank-backed improvement builds successive tiers without bulk withdrawals',
     },
     ensureOwnedItemQuantity: async name => { character.items[character.items.indexOf(null)] = { name, q: 99 }; },
     smart_move: async () => {}, find_npc: name => name,
+    prepareCompoundOffering: async () => undefined,
     compoundConfirmed: async (a, b, c) => {
       character.items[a].level++;
       character.items[b] = character.items[c] = null;

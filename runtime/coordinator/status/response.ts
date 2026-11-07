@@ -248,6 +248,10 @@ export function createHeartbeatResponse(state: HeartbeatState, ports: HeartbeatR
       monsterPriorities: state.monsterPrioritiesByCharacter[name] || {},
       monsterSearchRadius:
         Number(state.monsterSearchRadiusByCharacter[state.leader || name]) || 400,
+      potionThresholds: (state as {restockPolicies?: Record<string, {useBelow?: unknown} | undefined>})
+        .restockPolicies?.[name]?.useBelow ||
+        (state as {potionThresholdsByCharacter?: Record<string, unknown>})
+          .potionThresholdsByCharacter?.[name] || null,
       partyFarmingMode:
         ports.rareOwns() ||
         (state.combatRecovery &&

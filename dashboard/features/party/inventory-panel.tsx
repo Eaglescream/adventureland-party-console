@@ -78,7 +78,9 @@ import { StatScrollMark } from "./stat-scroll-mark";
 import { statScrollQuantity } from "./stat-scroll-quantity";
 import { STAT_SCROLLS } from "./stat-scrolls";
 import { SuggestedPriceDetails } from "./suggested-price-details";
-import { UpgradeOfferingRules } from './upgrade-offering-controls';
+import { UpgradeOfferingRules, useUpgradeOfferings } from './upgrade-offering-controls';
+import { CompoundChances } from './compound-chances';
+import { upgradeOfferings } from '../../../runtime/upgrade-offerings';
 import { UpgradeActions } from "./upgrade-actions";
 import { UpgradeMark } from "./upgrade-mark";
 import { upgradeRuleQuantity } from "./upgrade-rule-quantity";
@@ -245,6 +247,7 @@ export const InventoryPanel = memo(function InventoryPanel({
     validLuckySlot(luckyUpgradeSlot) && !luckySlotResuming ? "Verified lucky upgrade slot" : "Next upgrade will test for lucky upgrade";
   type AutomaticSection =
     | "npc" | "stand" | "upgrade" | "compound" | "merchant" | "bank" | "deconstruction";
+  const offerings = useUpgradeOfferings();
   const [openAutomaticSections, setOpenAutomaticSections] = useState<
     Partial<Record<AutomaticSection, boolean>>
   >({});
@@ -279,6 +282,13 @@ export const InventoryPanel = memo(function InventoryPanel({
       setEditingAutomaticRule(null);
     }
   };
+  // Kurzfassung der Offering-Regeln eines Teils, z. B. "+0→+1 Primordial Essence (required)".
+  const offeringSummary = (name: string) =>
+    (offerings?.rules || [])
+      .filter((rule) => rule.name === name)
+      .sort((a, b) => a.floor - b.floor)
+      .map((rule) => `+${rule.floor}→+${rule.ceiling} ${upgradeOfferings[rule.offering]}${rule.required ? ' (required)' : ''}`)
+      .join(', ');
   const automaticSection = (
     section: AutomaticSection,
     title: string,
@@ -1416,6 +1426,39 @@ export const InventoryPanel = memo(function InventoryPanel({
                             Mark for compounding
                           </ContextMenuItem>
                         ) : null}
+                        {!!merchant && compoundable && !compoundGroup
+                          ? (Object.entries(upgradeOfferings) as [string, string][]).map(([id, label]) => (
+                              <ContextMenuItem
+                                key={id}
+                                disabled={!offerings?.stock[id as keyof typeof upgradeOfferings]}
+                                onClick={() =>
+                                  onCommand(character.name, 'compound-mark', entry.item, {
+                                    slot: entry.slot,
+                                    offering: id,
+                                  })
+                                }
+                              >
+                                <Blender className="mr-2 h-4 w-4" />
+                                Compound with {label}
+                              </ContextMenuItem>
+                            ))
+                          : null}
+                        {!!merchant && compoundable && character.name === merchant ? (
+                          <CompoundChances
+                            item={entry.item}
+                            slot={entry.slot}
+                            copies={(character.items || [])
+                              .filter(
+                                (other) =>
+                                  other &&
+                                  other.slot !== entry.slot &&
+                                  !other.item.l &&
+                                  other.item.name === entry.item.name &&
+                                  Number(other.item.level || 0) === Number(entry.item.level || 0),
+                              )
+                              .map((other) => other!.slot)}
+                          />
+                        ) : null}
                         {!!merchant && (
                           <AutomaticItemActions
                             section="compound"
@@ -1738,7 +1781,13 @@ export const InventoryPanel = memo(function InventoryPanel({
                 rules.map((rule) => ({
                   key: `${owner}:${rule.name}`,
                   item: { name: rule.name, level: 0 },
-                  detail: owner === character.name ? undefined : owner,
+                  detail:
+                    [
+                      owner === character.name ? '' : owner,
+                      offeringSummary(rule.name),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || undefined,
                   edits: [
                     {
                       id: 'target',

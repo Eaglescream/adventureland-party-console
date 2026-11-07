@@ -56,6 +56,18 @@ function npcRecords(state: RuleData, owner: string) {
   }
   return records;
 }
+/** Neue Charaktere des Kontos in die gemeinsamen Merchan-Regeln aufnehmen.
+ *  migrateSharedRules laeuft nur einmal; ohne diesen Abgleich bleiben spaeter angelegte Charaktere fuer immer aussen vor
+ *  (sharedMember false) und der Merchant holt dort weder Items ab noch liefert er etwas hin. */
+export function syncSharedMembers(state: RuleData, members: string[]): boolean {
+  const rules = state.merchantRules;
+  if (!rules || !state.merchantCharacter) return false;
+  const wanted = [...new Set([String(state.merchantCharacter), ...members])];
+  const missing = wanted.filter(name => !rules.members.includes(name));
+  if (!missing.length) return false;
+  rules.members = [...rules.members, ...missing];
+  return true;
+}
 /** One-time migration retains every conflicting choice and the original documents. */
 export function migrateSharedRules(state: RuleData, members: string[]): boolean {
   if (state.merchantRules || !state.merchantCharacter) return false;

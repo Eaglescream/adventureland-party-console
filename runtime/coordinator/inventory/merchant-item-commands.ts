@@ -130,6 +130,13 @@ export function createMerchantItemCommands(state: MerchantItemState, ports: Port
   function handle(body: Request): CommandOutcome {
     const item = requestObject(body.item);
     if (typeof item.name !== "string") return undefined;
+    if (body.type === "cancel-buy-copy") {
+      const name = typeof item.name === "string" ? item.name : null;
+      const list = state.purchases[requestText(body.character)] || [];
+      state.purchases[requestText(body.character)] = name ? list.filter((x: { name: string }) => x.name !== name) : [];
+      ports.persist();
+      return null;
+    }
     if (body.type === "buy-copy") {
       (state.purchases[requestText(body.character)] ||= []).push({ name: item.name });
       ports.persist();

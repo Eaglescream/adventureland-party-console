@@ -17,6 +17,7 @@ import { MailCount } from "./mail-count";
 import { StandCount } from "./stand-count";
 import { ConsoleUpdateIndicator, useUpdates } from './console-updates';
 import { ConsoleBuildControl } from './console-build-control';
+import { GearPlannerButton } from "./gear-planner-button";
 
 function HornedMonster({ className }: { className: string }) {
   return (
@@ -122,6 +123,7 @@ export function PartyHeader({ model, onLogs, metricsActive, onMetrics }: { model
               <Sparkles className="mr-2 h-4 w-4" />
               Skills
             </Button>
+            <GearPlannerButton state={state} />
             <Button
               variant="outline"
               onClick={() => setStandOpen(true)}

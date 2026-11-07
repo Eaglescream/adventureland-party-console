@@ -2556,7 +2556,7 @@
     root.localStorage.removeItem(previewSuppliesKey());
   }
   async function borrowUpgradePreviewSupplies(previewRequest) {
-    var names=["scroll"+item_grade(previewRequest.item),"offeringp","offering","offeringx"];
+    var names=[(previewRequest.kind==="compound"?"cscroll":"scroll")+item_grade(previewRequest.item),"offeringp","offering","offeringx"];
     var missing=names.filter(function(name){return !character.items.some(function(item){return item && item.name===name;});});
     if(!missing.length)return;
     await previewTravel("bank");
@@ -2584,18 +2584,21 @@
     try {
       // The job wrapper settles old production journals before entry. Never use
       // the broad maintenance-busy check: it includes this active job itself.
+      var compoundPreview = previewRequest.kind === "compound";
       if (character.rip || character.q && Object.keys(character.q).length ||
-          parent.deferreds && parent.deferreds.upgrade && parent.deferreds.upgrade.length)
+          parent.deferreds && (parent.deferreds.upgrade && parent.deferreds.upgrade.length || parent.deferreds.compound && parent.deferreds.compound.length))
         throw new Error("Upgrade operation still settling; refresh again");
-      if(!sameItem(character.items[previewRequest.slot],previewRequest.item))throw new Error("Item changed; reopen the menu");
+      if(!(compoundPreview ? (previewRequest.slots || []) : [previewRequest.slot]).every(function(slot){return sameItem(character.items[slot],previewRequest.item);}))throw new Error("Item changed; reopen the menu");
       await borrowUpgradePreviewSupplies(previewRequest);
       await previewTravel("newupgrade");
       previewRequest.expiresAt=Date.now()+coordinatorClockOffset+10000;
       upgradePreviewActive=true; upgrading=true;
-      var work=root.previewPartyUpgrade(previewRequest, {
+      var work=(compoundPreview ? root.previewPartyCompound : root.previewPartyUpgrade)(previewRequest, {
         items:function(){return character.items;},grade:item_grade,
         current:function(){return runtimeCurrent() && root.__merchantActiveJob && root.__merchantActiveJob.commandId===command.id;},
-        now:function(){return Date.now()+coordinatorClockOffset;},preview:upgrade,
+        now:function(){return Date.now()+coordinatorClockOffset;},
+        // Beide Abfragen laufen mit only_calculate=true und verbrauchen nichts.
+        preview:compoundPreview ? function(slots,scroll,offering){return compound(slots[0],slots[1],slots[2],scroll,offering,true);} : upgrade,
       }).finally(function(){upgradePreviewActive=false;upgrading=false;
         if(root.__partyUpgradePreviewInFlight===work)root.__partyUpgradePreviewInFlight=null;
       });
@@ -2616,7 +2619,7 @@
     await request("/upgrade-preview/result",{method:"POST",body:{character:character.name,id:command.jobId,
       commandId:command.id,session:upgradePreviewSession,revision:root.localStorage.getItem("party-upgrade-preview-revision:"+character.name)||"0",result:result}});
     await request("/merchant/complete",{method:"POST",body:{jobId:command.jobId,commandId:command.id,success:true,
-      activity:[{level:"info",message:"Upgrade chances refreshed for "+previewRequest.item.name}]}});
+      activity:[{level:"info",message:(previewRequest.kind==="compound"?"Compound":"Upgrade")+" chances refreshed for "+previewRequest.item.name}]}});
   }
   function consoleMaintenanceReport() {
     var pause = root.__partyConsoleMaintenance;
@@ -3285,6 +3288,8 @@
           (root.__partyTravelTransport || (root.__partyTravelTransport={})).barrier={at:Date.now(),durationMs:duration,processingMs:Math.max(0,(t.sentAt||0)-(t.receivedAt||0)),eventLoopMaxMs:t.eventLoopMaxMs,outcome:'success'};
         }
         if (path === '/status') {
+          // Per-Charakter gesetzte Trankschwellen (0..1) aus der Antwort uebernehmen.
+          if (value && value.potionThresholds && typeof value.potionThresholds === 'object') root.__potionThresholds = value.potionThresholds;
           if (options.body) acknowledgeStatusInventory(options.body, value);
           acceptTravelResponse(value, transportStart, !!(options.body && (options.body.combatOnly || options.body.combatWait)));
           // The ordinary status tick can still be awaiting this exit handler.
@@ -3873,7 +3878,7 @@
     return null;
   }
 
-  async function upgradeMarked(marks, compoundGroups, purchases, returnLocation) {
+  async function upgradeMarked(marks, compoundGroups, purchases, returnLocation, command) {
     if (upgrading || banking) return;
     while (stocking) await new Promise(function (resolve) { setTimeout(resolve, 250); });
     upgrading = true;
@@ -3990,6 +3995,14 @@
       }
       for (var compoundIndex = 0; compoundIndex < compoundWork.length; compoundIndex += 1) {
         var compoundEntry = compoundWork[compoundIndex];
+        var compoundOffering = undefined;
+        // Offering-Regel (gleiche Regeln wie bei Upgrades); fehlt ein erforderliches Offering, bleibt der Compound liegen.
+        var firstMark = compoundEntry.group.items[0], firstSlot = firstMark ? findMarkedItem(firstMark) : -1;
+        if (command && firstSlot >= 0) {
+          try { compoundOffering = await prepareCompoundOffering(command, firstSlot, [], compoundEntry.group.offering); }
+          catch (offeringError) { game_log("Compound offering unavailable: " + (offeringError.reason || offeringError.message || offeringError), "red"); continue; }
+          if (compoundOffering && compoundOffering.waiting) { game_log("Compound skipped: required offering missing", "red"); continue; }
+        }
         var usedSlots = {};
         var itemSlots = compoundEntry.group.items.map(function (mark) {
           var slot = Number.isInteger(mark.slot) && !usedSlots[mark.slot] && sameItem(character.items[mark.slot], mark.item)
@@ -4001,11 +4014,13 @@
         });
         var compoundScrollSlot = findInventoryItemByName(compoundEntry.scroll);
         if (itemSlots.some(function (slot) { return slot < 0; }) || compoundScrollSlot < 0) continue;
+        var compoundOfferingSlot = compoundOffering && compoundOffering.offering ? findInventoryItemByName(compoundOffering.offering) : null;
+        if (compoundOffering && compoundOffering.offering && compoundOfferingSlot < 0) { game_log("Compound skipped: offering not carried", "red"); continue; }
         try {
-          var compoundPreview = await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, null, true);
+          var compoundPreview = await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, compoundOfferingSlot, true);
           game_log(G.items[character.items[itemSlots[0]].name].name + " compound chance: " +
-            (compoundPreview.chance * 100).toFixed(2) + "%", "#51D2E1");
-          await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot);
+            (compoundPreview.chance * 100).toFixed(2) + "%" + (compoundOfferingSlot !== null ? " with " + compoundOffering.offering : ""), "#51D2E1");
+          await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, compoundOfferingSlot);
           compounded.push(compoundEntry.group.id);
         } catch (compoundError) {
           game_log("Compound failed: " + (compoundError.reason || compoundError.message || compoundError), "red");
@@ -4324,7 +4339,19 @@
         saveBankSortBuffers(bankSortBufferJournal());
         return;
       }
-      if (Date.now() >= deadline) throw new Error("Bank sort swap not confirmed; recovery pending");
+      if (Date.now() >= deadline) {
+        // The item we wanted to pull is still in its bank slot: the swap never happened.
+        // Keeping the journal would block every later merchant job forever.
+        var held = character.items[entry.slot];
+        // Nothing of ours sits in the buffer slot any more (it was stored elsewhere and the slot reused),
+        // or the item never left the bank: there is nothing left to protect, so drop the stale journal.
+        if (bank === expected.inventory || !held || entry.identities.indexOf(bankStackIdentity(held)) < 0) {
+          delete entry.pending;
+          saveBankSortBuffers(bankSortBufferJournal());
+          return;
+        }
+        throw new Error("Bank sort swap not confirmed; recovery pending");
+      }
       await sleep(100);
     }
   }
@@ -5079,9 +5106,9 @@
     if (failure) throw failure;
     return result;
   }
-  async function compoundConfirmed(first, second, third, scrollSlot, automatic) {
+  async function compoundConfirmed(first, second, third, scrollSlot, automatic, offeringAttempt) {
     await consoleAtomicBoundary();root.__partyConsoleAtomic=(root.__partyConsoleAtomic||0)+1;
-    try{return await trackedProduction("compound",[first,second,third],automatic,function(){return observedCompoundConfirmed(first,second,third,scrollSlot);});}
+    try{return await trackedProduction("compound",[first,second,third],automatic,function(){return observedCompoundConfirmed(first,second,third,scrollSlot,offeringAttempt);},offeringAttempt);}
     finally{root.__partyConsoleAtomic--;}
   }
   async function upgradeConfirmed(itemSlot, scrollSlot, expectedName, expectedLevel, automatic, offeringAttempt) {
@@ -5093,14 +5120,21 @@
     return await trackedProduction("upgrade",[itemSlot],automatic,function(){return observedUpgradeConfirmed(itemSlot,scrollSlot,expectedName,expectedLevel,offeringAttempt);},offeringAttempt);
     }finally{root.__partyConsoleAtomic--;}
   }
-  async function observedCompoundConfirmed(first, second, third, scrollSlot) {
+  async function observedCompoundConfirmed(first, second, third, scrollSlot, offeringAttempt) {
     await verifyMerchantItemMarks();
-    var before = [first, second, third, scrollSlot].map(function (slot) {
+    // Der Offering-Platz wird erst jetzt gesucht: Zwischenschritte (Weg zum Schrein, Pruefungen) koennen Plaetze verschieben.
+    var offeringSlot;
+    if (offeringAttempt && offeringAttempt.offering) {
+      offeringSlot = findInventoryItemByName(offeringAttempt.offering);
+      if (offeringSlot < 0) throw Error("Required compound offering missing");
+    }
+    var watched = offeringSlot === undefined ? [first, second, third, scrollSlot] : [first, second, third, scrollSlot, offeringSlot];
+    var before = watched.map(function (slot) {
       return JSON.stringify(fingerprint(character.items[slot]));
     });
     var result, failure = null;
     await merchantMassBuff("massproduction");
-    Promise.resolve(compound(first, second, third, scrollSlot)).then(function (value) {
+    Promise.resolve(compound(first, second, third, scrollSlot, offeringSlot)).then(function (value) {
       result = value;
     }).catch(function (error) {
       failure = error;
@@ -5108,7 +5142,7 @@
     var deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       if (failure) throw failure;
-      var changed = [first, second, third, scrollSlot].every(function (slot, index) {
+      var changed = watched.every(function (slot, index) {
         return JSON.stringify(fingerprint(character.items[slot])) !== before[index];
       });
       var placeholders = [first, second, third].some(function (slot) {
@@ -6267,6 +6301,28 @@
     return offeringSlot<0 ? undefined : {offering:rule.offering,...(mark.offering ? {requestId:mark.requestId} : {})};
   }
 
+  // Compounds nutzen dieselben Offering-Regeln wie Upgrades (Name, Stufe von/bis, optional/erforderlich).
+  // Anders als bei Upgrades gibt es hier keine Wartemarke: fehlt ein erforderliches Offering, wird dieser Compound uebersprungen.
+  async function prepareCompoundOffering(command, slot, activity, forcedOffering) {
+    var item = character.items[slot];
+    if (!item) return undefined;
+    var checkpoint = await upgradeOfferingCheckpoint(command), level = Number(item.level)||0;
+    var rule = forcedOffering ? {offering:forcedOffering,required:true} : globalThis.partyResolveUpgradeOffering(checkpoint.upgradeOfferingRules || [],item.name,level);
+    if (!rule) return undefined;
+    var carried = carriedOfferingQuantity(checkpoint,rule.offering);
+    if (carried<1 && Number((checkpoint.upgradeOfferingStock || {})[rule.offering])>carried) {
+      try { await retrieveUpgradeOffering(command,rule.offering,undefined,item,activity); }
+      catch(error) {
+        if(String(error.reason || error.message || error)==='bankboi_pending') throw error;
+        activity.push({level:"error",message:"Compound offering retrieval blocked",details:String(error.reason || error.message || error)});
+        return rule.required ? {waiting:true} : undefined;
+      }
+      checkpoint = await upgradeOfferingCheckpoint(command);
+    }
+    if (carriedOffering(checkpoint,rule.offering)<0) return rule.required ? {waiting:true} : undefined;
+    return {offering:rule.offering};
+  }
+
   async function merchantImprove(command, activity) {
     await merchantOperationStage(command, "processing");
     var returns = [], used = {};
@@ -6425,6 +6481,11 @@
             await ensureOwnedItemQuantity(scrollName, 1, command, activity);
             scrollSlot = findInventoryItemByName(scrollName);
           }
+          var compoundOffering = await prepareCompoundOffering(command, candidates[0], activity);
+          if (compoundOffering && compoundOffering.waiting) {
+            activity.push({level:"info",message:"Waiting for a required offering to compound "+autoMark.name+" from +"+level});
+            continue;
+          }
           await merchantOperationStage(command, "processing");
           await smart_move(find_npc("newupgrade"));
           await refreshCompoundProtection(command);
@@ -6432,6 +6493,8 @@
           if (candidates.length < 3) continue;
           scrollSlot = findInventoryItemByName(scrollName);
           if (scrollSlot < 0) continue;
+          // Das Offering muss nach dem Weg zum Schrein noch im Beutel liegen, sonst ohne Offering weiter.
+          if (compoundOffering && findInventoryItemByName(compoundOffering.offering) < 0) compoundOffering = undefined;
           var beforeCompound = JSON.stringify(candidates.map(function (slot) { return character.items[slot]; }));
           var compoundOutputCount = function () {
             return character.items.filter(function (item) {
@@ -6440,7 +6503,7 @@
           };
           var outputsBeforeCompound = compoundOutputCount();
           try {
-            await compoundConfirmed(candidates[0], candidates[1], candidates[2], scrollSlot, {family:"compound",key:autoMark.name});
+            await compoundConfirmed(candidates[0], candidates[1], candidates[2], scrollSlot, {family:"compound",key:autoMark.name}, compoundOffering);
             var producedCompoundOutput = compoundOutputCount() > outputsBeforeCompound;
             if (producedCompoundOutput) {
               if (level + 1 === targetTier) producedThisPass++;
@@ -10828,7 +10891,7 @@
       return goBank(command.marked || [], command.withdrawals || [], command.goldTarget, command.returnLocation);
     }, "banking");
     if (command.type === "upgrade") return afterCombat(function () {
-      return upgradeMarked(command.items || [], command.compounds || [], command.purchases || [], command.returnLocation);
+      return upgradeMarked(command.items || [], command.compounds || [], command.purchases || [], command.returnLocation, command);
     }, "upgrading");
     if (command.type === "travel" && command.location) {
       partyLocation = command.location;
@@ -14071,6 +14134,13 @@
 
   async function useRecoveryPotion(options) {
     options = options || {};
+    // Vom Dashboard gesetzte Grenzen je Charakter ueberschreiben die Standardwerte der Rolle.
+    var configured = root.__potionThresholds;
+    if (configured && typeof configured === 'object') {
+      options = Object.assign({}, options);
+      if (Number(configured.hp) > 0) options.hpBelow = Number(configured.hp);
+      if (Number(configured.mp) > 0) options.mpBelow = Number(configured.mp);
+    }
     if (is_on_cooldown("use_hp")) return false;
     var hpRatio = character.max_hp > 0 ? character.hp / character.max_hp : 1;
     var mpRatio = character.max_mp > 0 ? character.mp / character.max_mp : 1;
@@ -17489,6 +17559,22 @@
     }
     return best ? sendCombatMove(target, best, "event-kiting") : false;
   }
+  // Kiten darf das Farmgebiet nicht verlassen: ein Ausweichpunkt ist nur erlaubt, wenn er hoechstens KITE_LEASH ausserhalb der Gebietsgrenze liegt
+  // oder naeher an ihr als der Charakter jetzt (so kommt ein bereits abgedriftetes Mitglied zurueck). Ohne Gebiet oder ausserhalb der Karte gilt keine Leine.
+  var KITE_LEASH = 100;
+  function kiteLeashOk(point) {
+    try {
+      if (!partyLocation || !partyLocation.id || partyLocation.map !== character.map || !root.partyFarmingZones || !root.partyFarmingZones.bounds) return true;
+      var box = root.partyFarmingZones.bounds(partyLocation);
+      if (!box || box.length < 4) return true;
+      function outside(x, y) {
+        var dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
+        return Math.hypot(dx, dy);
+      }
+      var after = outside(point.x, point.y);
+      return after <= KITE_LEASH || after < outside(character.x, character.y);
+    } catch (_) { return true; }
+  }
   async function kiteIfNeeded(target) {
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
@@ -17510,12 +17596,12 @@
     for (var i = 0; i < signs.length; i++) {
       var nextAngle = angle + turn * signs[i];
       var point = { x: attacker.x + nextRadius * Math.cos(nextAngle), y: attacker.y + nextRadius * Math.sin(nextAngle) };
-      if (eventKitePoint(point, target) && safeCombatPoint(point, attacker)) {
+      if (kiteLeashOk(point) && eventKitePoint(point, target) && safeCombatPoint(point, attacker)) {
         kiteState.direction = signs[i]; return sendCombatMove(attacker, point, "kiting");
       }
     }
     var outward = { x: character.x + Math.cos(angle) * step, y: character.y + Math.sin(angle) * step };
-    if (eventKitePoint(outward, target) && safeCombatPoint(outward, attacker)) return sendCombatMove(attacker, outward, "escaping");
+    if (kiteLeashOk(outward) && eventKitePoint(outward, target) && safeCombatPoint(outward, attacker)) return sendCombatMove(attacker, outward, "escaping");
     if (eventCornerStep(target, attacker, step)) return true;
     root.partyCombatPosition = { at: Date.now(), target: attacker.id, distance: combatDistance(attacker),
       desiredRange: desiredCombatRange(), mode: "blocked", movementOwner: "combat",
@@ -17821,6 +17907,7 @@
     isStocking: function () { return stocking; },
     isUpgrading: function () { return upgrading; },
     stockUp: stockUp,
+    potionThresholds: function () { return root.__potionThresholds || null; },
     getItemAvailability: itemAvailability,
     separateFromParty: async function (minimumDistance) {
       minimumDistance = minimumDistance || 16;

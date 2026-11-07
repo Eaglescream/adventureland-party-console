@@ -12,6 +12,7 @@ import { updateHosting } from '../update/hosting.ts';
 import { notifyBoot, waitForRelease } from '../update/boot.ts';
 import { LocalTLS } from './tls.ts';
 import { createXpService } from '../eagle/xp-service.ts';
+import { createGearService } from '../eagle/gear-service.ts';
 import { configureDashboardGateway } from '../dashboard/gateway-access.ts';
 import { createLocalSteam } from '../steam/service.ts';
 import { loadManagedConsole } from '../console-build/bootstrap.ts';
@@ -91,8 +92,9 @@ let steamServer: string | undefined;
 const steam = createLocalSteam(root, data, apiPort, async () => steamServer ??=
   (process.platform === 'linux' ? `https://localhost:${tls.publicPort}` : `http://127.0.0.1:${process.env.AL_PORT || 3010}`) + '/bridge/' + await access.steam());
 const xp = createXpService(root, data, Number(process.env.AL_PORT || 3010));
+const gear = createGearService(root, data, Number(process.env.AL_PORT || 3010));
 const server = gateway({
-  eagle: xp.handle,
+  eagle: async (req, res, pathname) => (await xp.handle(req, res, pathname)) || gear.handle(req, res, pathname),
   builds: managed?.routes,
   code:managed?.code,
   debug: await new DebugInstances(root, path.join(data, 'debug')).load(),

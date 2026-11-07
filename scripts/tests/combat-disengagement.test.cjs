@@ -100,6 +100,42 @@ test('escape convoy cannot hide a manual navigation revision change',()=>{
  f.party.activeConvoy={purpose:'escape-recovery'};f.revisions.M++;f.ctl.tick();
  assert.equal(f.party.combatRecovery.phase,'cancelled');
 });
+test('offline followers cannot block recovery and hunt resume',()=>{
+ // Live-Fall: EagleHeal/EagleMage standen noch als Follower in der Mitgliederliste,
+ // berichten aber seit Tagen nicht mehr. Die Bergung wartete auf ihren Respawn und
+ // die ganze Gruppe blieb in der Stadt stehen.
+ const offline=f=>({name:'H',ctype:'priest',map:'desertland',x:0,y:0,hp:100,max_hp:100,seenAt:f.now()-60000,
+   groupedCombat:{threats:[],sightings:[],candidates:[],deaths:[],evidence:[]}});
+ const f=fixture();const online=[...f.names];f.hooks.members=()=>[...online,'H'];
+ f.party.followers.H=true;f.party.statuses.H=offline(f);f.party.combatDeathSeen.H={at:0,dead:false};
+ f.target.hp=90;f.advance();f.kill('M');f.ctl.tick();
+ assert.equal(f.party.combatRecovery.phase,'escaping');
+ f.home();f.advance();f.party.statuses.H=offline(f);f.ctl.tick();
+ assert.equal(f.party.combatRecovery.phase,'returning-to-farm');assert.equal(f.returns(),1);
+ const g=fixture();const onlineG=[...g.names];g.hooks.members=()=>[...onlineG,'H'];
+ g.party.followers.H=true;g.party.statuses.H=offline(g);g.party.combatDeathSeen.H={at:0,dead:false};
+ g.party.farmingPolicy='hunt';g.target.hp=90;g.advance();g.kill('P');g.ctl.tick();
+ g.home();g.advance();g.party.statuses.H=offline(g);g.ctl.tick();
+ assert.equal(g.party.combatRecovery.phase,'complete');assert.equal(g.resumes(),1);
+});
+test('a stale event flag from an offline follower cannot block recovery',()=>{
+ const offline=f=>({name:'H',ctype:'priest',map:'desertland',x:0,y:0,hp:100,max_hp:100,seenAt:f.now()-60000,
+   activeEvent:null,joinedEvent:'graveyard',
+   groupedCombat:{threats:[],sightings:[],candidates:[],deaths:[],evidence:[]}});
+ const f=fixture();const online=[...f.names];f.hooks.members=()=>[...online,'H'];
+ f.party.followers.H=true;f.party.statuses.H=offline(f);f.party.combatDeathSeen.H={at:0,dead:false};
+ f.target.hp=90;f.advance();f.party.statuses.H=offline(f);f.kill('M');f.ctl.tick();
+ f.home();f.advance();f.party.statuses.H=offline(f);f.ctl.tick();
+ assert.equal(f.party.combatRecovery.phase,'returning-to-farm');
+});
+test('a reporting dead member still blocks recovery until respawn',()=>{
+ const f=fixture();f.target.hp=90;f.advance();f.kill('M');f.ctl.tick();f.home();
+ f.party.statuses.M.rip=true;f.party.statuses.M.hp=0;f.party.statuses.M.lastDeath={at:f.now()-1};
+ f.advance();f.ctl.tick();
+ assert.notEqual(f.party.combatRecovery.phase,'returning-to-farm');
+ f.party.statuses.M.rip=false;f.party.statuses.M.hp=100;f.advance();f.ctl.tick();
+ assert.equal(f.party.combatRecovery.phase,'returning-to-farm');
+});
 
 
 test('failed return convoy retries with delay, survives reload and completes only at the farm',()=>{

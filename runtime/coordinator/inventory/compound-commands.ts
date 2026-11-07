@@ -2,6 +2,7 @@ import {protectedMerchantStorageStock} from './merchant-storage-stock.ts';
 import { entryMeta } from "./catalog-meta.ts";
 import { ruleOwner, type SharedScope } from "./shared-rules.ts";
 import { requestObject, requestText } from "../http/contracts.ts";
+import { isUpgradeOffering, type UpgradeOffering } from "../../upgrade-offerings.ts";
 import type { Item, InventoryEntry } from "../contracts/item.ts";
 import type { CommandOutcome } from "../navigation/manual-commands.ts";
 
@@ -14,6 +15,8 @@ interface Group {
   id: string;
   name?: string;
   items: Entry[];
+  /** Einmaliges Offering fuer genau diese Gruppe ("Compound with Primling"). */
+  offering?: UpgradeOffering;
 }
 interface Rule {
   name: string;
@@ -132,12 +135,15 @@ export function createCompoundCommands(state: CompoundState, ports: CompoundPort
       selected = matches.find((entry) => entry.slot === slot);
     if (!selected || matches.length < 3)
       return reply({ error: "couldn't make compounding group" }, 409);
+    if (body.offering !== undefined && !(typeof body.offering === "string" && isUpgradeOffering(body.offering)))
+      return reply({ error: "Invalid compound offering" }, 400);
     const next = nextGroup(groups),
       triplet = [selected, ...matches.filter((entry) => entry.slot !== slot).slice(0, 2)];
     groups.push({
       id: "group-" + next,
       name: "Group " + next,
       items: triplet.map((entry) => ({ slot: entry.slot, item: entry.item })),
+      ...(body.offering ? { offering: body.offering as UpgradeOffering } : {}),
     });
     ports.persist();
     ports.queue?.([name], "manual compounds");

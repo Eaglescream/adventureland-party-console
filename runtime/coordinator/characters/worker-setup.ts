@@ -2,6 +2,8 @@ import type { CharacterBlock } from "./types.ts";
 import { realmRequestArrived, type RealmRequest } from './realm-request.ts';
 
 export type SetupWorker = CharacterBlock;
+/** Nach dieser Zeit gilt eine Weltwechsel-Anfrage als haengengeblieben und wird verworfen. */
+const STALE_REALM_REQUEST_MS = 10 * 60 * 1000;
 interface SetupState {
   activeRealm?: string;
   location?: { realm?: string } | null;
@@ -42,6 +44,16 @@ export function createWorkerSetup(
   }
   function requestedRealm(name: string, block: SetupWorker): string | undefined {
     const request = state.merchantRealmRequests?.[name];
+    // Ein Weltwechsel dauert Sekunden. Haengt eine Anfrage laenger, kommt der Charakter dort nicht an
+    // (falsche Welt, Endlos-Neustart) und blockiert dauerhaft jeden Start - dann verfaellt sie.
+    if (request && Date.now() - request.requestedAt > STALE_REALM_REQUEST_MS) {
+      delete state.merchantRealmRequests?.[name];
+      delete block.pendingRealm;
+      block.realm = ports.homeRealm(name) || ports.configuredRealm;
+      ports.persistRealmRequests?.();
+      ports.persist();
+      return undefined;
+    }
     if (request) {
       const status = state.statuses?.[name];
       if (realmRequestArrived(status, request, Date.now())) {

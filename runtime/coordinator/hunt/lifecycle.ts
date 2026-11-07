@@ -52,10 +52,13 @@ export function createHuntLifecycle(state: HuntLifecycleState, ports: HuntLifecy
   function fallbackDestination(hunt: HuntCycle): ReturnLocation | null | undefined {
     const focus = state.monsterFocus || [];
     const monsters = (hunt.returnLocation as (ReturnLocation & { monsterIds?: string[] }) | null)?.monsterIds;
+    const focusSpot = ports.selectedDestination(state.leader!)?.location;
+    // Ein reiner Wegpunkt (etwa die Stadt) traegt keine Monsterarten und ist damit kein Farmziel:
+    // Ist ein Monster-Fokus gesetzt, faellt die Gruppe auf dessen Spot zurueck statt dort zu warten.
+    if (!monsters?.length && focus.some((id) => id !== "all") && focusSpot) return focusSpot;
     const compatible = !monsters?.length || monsters.some((id) => focus.includes(id));
     return (
-      (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) ||
-      ports.selectedDestination(state.leader!)?.location
+      (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) || focusSpot
     );
   }
 

@@ -8,12 +8,13 @@ import { previewOptions, type UpgradePreviewResult } from '../../../runtime/upgr
 import type { Item } from './item';
 import { useHidden } from './query-cache';
 
-export function UpgradePreviewPanel({ item, source }: { item: Item; source?: OfferingSource }) {
+/** Chancen vom Server. Mit `slots` (drei gleiche Teile im Beutel des Haendlers) wird die Compound-Chance abgefragt. */
+export function UpgradePreviewPanel({ item, source, slots }: { item: Item; source?: OfferingSource; slots?: number[] }) {
   const controls = useUpgradeOfferings();
   const refreshBody = useRef<string | null>(null);
   const [revision, refresh] = useState(0);
   const [state, setState] = useState<{key:string; result?:UpgradePreviewResult; status?:string; error?:string}>();
-  const body = JSON.stringify({ character:controls?.character, ...source, item });
+  const body = JSON.stringify({ character:controls?.character, ...source, item, ...(slots ? { kind:'compound', slots } : {}) });
   const key = `${body}:${controls?.executor}:${revision}`;
   const hidden = useHidden();
   const unavailable = !controls?.executor ? 'No merchant configured'
@@ -48,8 +49,8 @@ export function UpgradePreviewPanel({ item, source }: { item: Item; source?: Off
     return () => { clearInterval(timer); controller.abort(); };
   }, [body, key, unavailable, hidden]);
   const current = state?.key === key ? state : undefined;
-  return <section aria-label="Upgrade chances" className="w-64 max-w-full border-t border-slate-300 !bg-white p-3 text-sm !text-black sm:border-l sm:border-t-0">
-    <p className="font-semibold">Next attempt: +{item.level || 0} → +{(item.level || 0)+1}</p>
+  return <section aria-label={slots ? "Compound chances" : "Upgrade chances"} className="w-64 max-w-full border-t border-slate-300 !bg-white p-3 text-sm !text-black sm:border-l sm:border-t-0">
+    <p className="font-semibold">{slots ? 'Compound' : 'Next attempt'}: +{item.level || 0} → +{(item.level || 0)+1}</p>
     <p className="mt-1 text-xs text-black">Server preview{controls?.executor ? ` · ${controls.executor}` : ''}</p>
     <p role="status" className="mt-2 text-xs text-black">{unavailable || current?.error ||
       (current?.status === 'queued' ? 'Queued — waiting for merchant priority' : current?.status === 'running' ? 'Refreshing chances…' :
@@ -68,6 +69,6 @@ export function UpgradePreviewPanel({ item, source }: { item: Item; source?: Off
     <ContextMenuItem className="mt-3 justify-center border border-slate-500 !bg-white !text-black focus:!bg-slate-100 data-highlighted:!bg-slate-100"
       disabled={!!unavailable || current?.status === 'queued' || current?.status === 'running'} closeOnClick={false}
       onClick={() => { refreshBody.current = body; refresh(value => value+1); }}>Refresh chances</ContextMenuItem>
-    <p className="mt-3 text-xs text-black">Chances can change before upgrading. The server preview excludes the separate lucky-slot roll bonus.</p>
+    <p className="mt-3 text-xs text-black">Chances can change before {slots ? 'compounding' : 'upgrading'}. The server preview excludes the separate lucky-slot roll bonus.</p>
   </section>;
 }

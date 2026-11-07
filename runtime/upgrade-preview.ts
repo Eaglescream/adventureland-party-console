@@ -20,6 +20,9 @@ export interface UpgradePreviewRequest {
   slot: number;
   item: Item;
   expiresAt: number;
+  /** Compound: drei gleiche Teile; `slot` ist dann der erste von ihnen. */
+  kind?: 'upgrade' | 'compound';
+  slots?: number[];
 }
 export type PreviewResult = { preview: UpgradeServerPreview; observedAt: number } | { reason: string };
 export interface UpgradePreviewResult {

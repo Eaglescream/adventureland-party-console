@@ -216,6 +216,8 @@ export interface HuntTickState extends HuntFailureState {
       "returnReason" | "returnCompletedAt" | "supersededAt" | "combatHandoffAt">> | null;
   };
   monsterSearchRadiusByCharacter: Record<string, number>;
+  /** Je Charakter: ab welchem HP-/MP-Anteil Traenke getrunken werden (0..1). */
+  potionThresholdsByCharacter?: Record<string, {hp?: number; mp?: number} | undefined>;
   combatLogs?: Record<string, StoredCombatLogEntry[]>;
 }
 export interface HuntTickPorts {

@@ -87,6 +87,9 @@ interface Ports {
   read(): DungeonJournal | DungeonReceipt | null;
   write(journal: DungeonJournal): void;
 }
+/** Cave answers that prove the request was rejected before it could change anything. */
+const REFUSED_BY_SERVER = new Set(["vote_closed", "stale_choice", "cave_closed", "sold_out", "gold_not_enough"]);
+
 export function installDungeonRuntime(ports: Ports) {
   let visit: CaveObservation["visit"],
     checking = 0,
@@ -332,9 +335,12 @@ export function installDungeonRuntime(ports: Ports) {
       const pausedTransport = c.action === "stairs" && error && typeof error === "object" &&
         "failed" in error && error.failed === true && "place" in error && error.place === "transport" &&
         reason === "cave_paused";
+      // The server answered and refused: nothing was executed, so there is
+      // nothing to reconcile. Only lost replies and timeouts stay uncertain.
+      const refused = REFUSED_BY_SERVER.has(reason);
       // The server's pause gate rejects transport before it can execute. Lost
       // replies, timeouts and other ambiguous failures still require reconciliation.
-      journal.save(c, dispatched && !pausedTransport ? "uncertain" : "failed", reason);
+      journal.save(c, dispatched && !pausedTransport && !refused ? "uncertain" : "failed", reason);
     } finally {
       if (activeId === c.id) activeId = undefined;
     }

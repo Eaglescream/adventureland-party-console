@@ -44,6 +44,7 @@ export const selectionFields = [
   "monsterFocusByCharacter",
   "monsterPrioritiesByCharacter",
   "monsterSearchRadiusByCharacter",
+  "potionThresholdsByCharacter",
 ] as const;
 
 export const settingsFields = [

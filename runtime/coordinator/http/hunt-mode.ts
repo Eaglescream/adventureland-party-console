@@ -59,7 +59,12 @@ export function createHuntModeRoute(state: HuntModeState, ports: ModePorts) {
           error: "Choose a backup farming location before starting Hunt",
           code: "backup_required",
         });
-    modes.select(mode, location, backup?.monsterFocus, supplied);
+    // Ohne ausdrueckliches Ausweichziel gilt der Monster-Fokus aus dem Dashboard:
+    // Wird eine Jagd uebersprungen oder endet sie, farmt die Gruppe dort weiter statt in der Stadt zu stehen.
+    const focusBackup = !supplied && (state.monsterFocus || []).some((id) => id !== "all")
+      ? state.monsterFocus
+      : backup?.monsterFocus;
+    modes.select(mode, location, focusBackup, supplied);
     ports.persist();
     return res.json({
       ok: true,
