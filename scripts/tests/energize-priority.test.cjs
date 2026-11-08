@@ -11,14 +11,14 @@ function run(members,mp=1000,max=1000){
  return c.energize().then(()=>used);
 }
 const m=(name,ctype,mp,max=1000)=>({name,ctype,mp,max_mp:max,map:'main'});
-test('Energize bevorzugt den Mana-Verbraucher und fuellt ihn mit der Haelfte des Fehlenden auf',async()=>{
+test('Energize bevorzugt den Mana-Verbraucher und fuellt ihn mit 80 % des Fehlenden auf',async()=>{
  const used=await run([m('Priest','priest',480),m('Rogue','rogue',520)]);
- assert.deepEqual(used,[['Rogue',240]]);
+ assert.deepEqual(used,[['Rogue',384]]);
 });
 test('Nicht-Verbraucher bekommen weiter ein Fuenftel; ueber der Wohlfuehlgrenze nur der Angriffsgeschwindigkeits-Proc',async()=>{
  assert.deepEqual(await run([m('Priest','priest',400)]),[['Priest',120]]);
  assert.deepEqual(await run([m('Rogue','rogue',900)]),[['Rogue',1]]);
- assert.deepEqual(await run([m('Rogue','rogue',800)]),[['Rogue',100]]);
+ assert.deepEqual(await run([m('Rogue','rogue',800)]),[['Rogue',160]]);
  assert.deepEqual(await run([m('Priest','priest',650)]),[['Priest',1]]);
 });
 test('Mage-Reserve 25 %: unter der Reserve wird nichts uebertragen',async()=>{

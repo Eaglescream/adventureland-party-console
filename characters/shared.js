@@ -14268,8 +14268,8 @@
         return member.mp / member.max_mp >= (heavy(member) ? 0.85 : 0.6);
       });
       // Ueber der Wohlfuehlgrenze ist Energize vor allem ein Angriffsgeschwindigkeits-Proc. Sonst wird nachgefuellt:
-      // Verbraucher mit der Haelfte des Fehlenden je Wurf, alle anderen mit einem Fuenftel.
-      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * (heavy(status) ? 0.5 : 0.2)));
+      // Verbraucher mit 80 % des Fehlenden je Wurf, alle anderen mit einem Fuenftel.
+      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * (heavy(status) ? 0.8 : 0.2)));
       var amount = Math.min(available, requested);
       if (amount <= 0) continue;
       await use_skill("energize", target, amount);
