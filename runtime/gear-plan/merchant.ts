@@ -104,6 +104,10 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
         const want = row.statType || PRIMARY_STAT[row.ctype || ""];
         if (want && entry && Number(entry.meta?.definition?.stat) && !entry.item.stat_type) {
           used.add(`m:${at.slot}`);
+          // Erst der Stat-Scroll, wenn das Teil nicht mehr hochgestuft wird: eine spaetere Stufe macht die Markierung ungueltig.
+          const ruleTiers = Number(((state.autoUpgradeMarks?.[merchant] || {})[`${name}@+0`] || {}).tiers);
+          const climbing = ((state.upgrades?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot) || (ruleTiers > level);
+          if (climbing) continue;
           const pending = ((state.statScrolls?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot);
           if (!pending) out.push({ kind: "stat", character: merchant, target: row.character, slot: at.slot, item: entry.item, statType: want, why: `${name} +${level}: ${want}-Scroll vor der Auslieferung an ${row.character}` });
           continue;

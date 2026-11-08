@@ -147,3 +147,13 @@ test('Sichere Stufen werden in einem Zug mitgenommen, riskante nicht',()=>{
  assert.equal(s.find(x=>x.kind==='upgradeRule').tiers,5);
  assert.equal(planMerchant([r],st({purchases:{M:[{name:'coat'}]}})).find(x=>x.kind==='upgradeRule').tiers,3);
 });
+
+test('Stat-Scroll erst, wenn das Teil nicht mehr hochgestuft wird',()=>{
+ const rows=[{character:'R',slot:'helmet',status:'have',item:'helmet',level:6,ctype:'mage',stock:{name:'helmet',level:6,count:1,where:'M'}}];
+ const mk=(extra)=>st({characters:{M:{items:[{slot:4,item:{name:'helmet',level:6},meta:{definition:{stat:1}}}]}},...extra});
+ const kinds=(s)=>planMerchant(rows,s).map(x=>x.kind);
+ assert.deepEqual(kinds(mk({})),['stat']);
+ assert.deepEqual(kinds(mk({autoUpgradeMarks:{M:{'helmet@+0':{tiers:7,quantity:1}}}})),[]);
+ assert.deepEqual(kinds(mk({autoUpgradeMarks:{M:{'helmet@+0':{tiers:6,quantity:1}}}})),['stat']);
+ assert.deepEqual(kinds(mk({upgrades:{M:[{slot:4}]}})),[]);
+});
