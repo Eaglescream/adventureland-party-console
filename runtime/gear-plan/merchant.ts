@@ -118,8 +118,15 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
           continue;
         }
         used.add(`m:${at.slot}`); out.push({ kind: "give", character: merchant, target: row.character, item, slot: at.slot, why: `${name} +${level} liegt beim Haendler, ${row.character} braucht es (${row.slot})` }); }
-      else if (at?.where === "bank") { used.add(`${at.pack}:${at.slot}`); out.push({ kind: "withdraw", character: merchant, target: row.character, item, pack: at.pack, slot: at.slot, why: `${name} +${level} aus der Bank fuer ${row.character} (${row.slot})` }); }
-      else out.push({ kind: "note", target: row.character, item: name, why: `${name} +${level} liegt bei ${handout.where}, nicht beim Haendler oder in der Bank` });
+      else if (at?.where === "bank") {
+        // Das abgeholte Teil muss beim Haendler bleiben, bis es uebergeben ist: ohne Merchant-Markierung auf genau diese Stufe raeumen
+        // Auto-Compound und Inventarbereinigung es wieder in die Bank.
+        const mk: AnyObj = (state.autoItemMarks?.[merchant] as AnyObj) || {};
+        if (mk[`${name}@+${level}`] === undefined && !marked.has(`c:${name}@+${level}`)) {
+          marked.add(`c:${name}@+${level}`);
+          out.push({ kind: "collect", character: merchant, target: row.character, item: { name, level }, why: `${name} +${level} beim Haendler halten, bis es an ${row.character} uebergeben ist` });
+        }
+        used.add(`${at.pack}:${at.slot}`); out.push({ kind: "withdraw", character: merchant, target: row.character, item, pack: at.pack, slot: at.slot, why: `${name} +${level} aus der Bank fuer ${row.character} (${row.slot})` }); }      else out.push({ kind: "note", target: row.character, item: name, why: `${name} +${level} liegt bei ${handout.where}, nicht beim Haendler oder in der Bank` });
     } else if (row.stock && row.status === "upgrade" && !betterThanWorn(row)) {
       const item = { name, level };
       if (row.steps?.kind === "upgrade") {

@@ -8,7 +8,10 @@ test('Teil beim Haendler wird uebergeben und soll gleich angelegt werden',()=>{
  assert.deepEqual([b.type,b.slot,b.target,b.equipOnDelivery],['give',3,'R',true]);
 });
 test('Teil in der Bank wird zuerst zum Haendler geholt',()=>{
- const s=planMerchant([row('H','earring1','have','intearring',2,'Bank items0')],st());
+ const all=planMerchant([row('H','earring1','have','intearring',2,'Bank items0')],st());
+ assert.deepEqual(all.map(x=>x.kind),['collect','withdraw']);assert.equal(stepCommand(all[0]).mode,'merchant');assert.deepEqual(stepCommand(all[0]).item,{name:'intearring',level:2});
+ assert.equal(planMerchant([row('H','earring1','have','intearring',2,'Bank items0')],st({autoItemMarks:{M:{'intearring@+2':'merchant'}}})).map(x=>x.kind).join(),'withdraw');
+ const s=all.filter(x=>x.kind==='withdraw');
  assert.deepEqual([s[0].kind,s[0].pack,s[0].slot],['withdraw','items0',1]);assert.equal(stepCommand(s[0]).type,'withdraw');
 });
 test('Teil bei einem anderen Kaempfer: nur Hinweis, kein Befehl',()=>{
@@ -40,7 +43,7 @@ test('Stufenweise: Bank-Teil +7 bei getragenem +7 geht nur auf +8, nicht gleich 
 });
 test('Ist das Bank-Teil besser als das Getragene, wird getauscht statt weiter upgegradet',()=>{
  const r=row('H','earring1','upgrade','intearring',2,'Bank items0',{want:5,worn:{name:'intearring',level:1},steps:{kind:'upgrade',copies:1,scrollHours:0,feasible:true}});
- const s=planMerchant([r],st());assert.equal(s[0].kind,'withdraw');assert.equal(s[0].upgradeTiers,undefined);
+ const s=planMerchant([r],st()).filter(x=>x.kind!=='collect');assert.equal(s[0].kind,'withdraw');assert.equal(s[0].upgradeTiers,undefined);
 });
 test('Offering-Check: lohnt es nicht, wird nichts geholt; sonst entsteht erst die Regel, dann der Auftrag',()=>{
  const r=row('R','mainhand','upgrade','dexearring',7,'Bank items0',{want:9,worn:{name:'dexearring',level:7},steps:{kind:'upgrade',copies:1,scrollHours:0,feasible:true}});
