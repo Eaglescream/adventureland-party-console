@@ -101,7 +101,8 @@ export function createGearService(root: string, data: string, port = 3010) {
       const headers = { "Content-Type": "application/json", Origin: base };
       if (plan.kind === "move") await fetch(`${base}/party-api/focus`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, monsterFocus: [plan.monsterId] }) });
       const r = await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, type: "party-monster-travel", location: plan.location, farmingMonsterIds: [plan.monsterId], label: `Gear farm: ${plan.monsterId} fuer ${decision.choice.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}` }) });
-      const count = plan.kind === "relocate" ? (tries.get(plan.monsterId!) || 0) + 1 : 1;
+      // Umzuege auf einen Ausweichplatz (Andrang) zaehlen nicht als "nicht erreichbar": sonst sperrt ein schwer erreichbarer Ausweichplatz das ganze Monster.
+      const count = plan.kind === "relocate" && !alt ? (tries.get(plan.monsterId!) || 0) + 1 : 1;
       tries.clear(); tries.set(plan.monsterId!, count);
       if (count >= 3) {
         writeJson(blackFile, { ...readBlack(), [plan.monsterId!]: Date.now() + 6 * 3600_000 });
