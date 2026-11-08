@@ -80,6 +80,14 @@ export function createGearService(root: string, data: string, port = 3010) {
       const needs = await computeNeeds();
       const decision = chooseFarmTarget(needs.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
       if (!decision.choice) { rmSync(holdFile, { force: true }); return; }
+      // Ziel nicht ohne Not wechseln: ein Ziel, das eben gewaehlt wurde und noch zulaessig ist, behaelt der Treiber mindestens 90 Minuten.
+      // Hintergrund: die Zeitgrenze haengt am Marktwert und schwankt, dadurch fiel ein Ziel zeitweise heraus und das Farmen sprang zwischen Monstern.
+      const stickyFile = path.join(data, "gear-farm-sticky.json");
+      let sticky: { monsterId: string; since: number } | null = null;
+      try { sticky = JSON.parse(readFileSync(stickyFile, "utf8")); } catch { sticky = null; }
+      const keep = sticky && Date.now() - sticky.since < 90 * 60_000 ? decision.candidates.find((c) => c.monsterId === sticky!.monsterId) : undefined;
+      if (keep) decision.choice = keep;
+      else if (!sticky || sticky.monsterId !== decision.choice.monsterId || Date.now() - sticky.since >= 90 * 60_000) writeJson(stickyFile, { monsterId: decision.choice.monsterId, since: Date.now() });
       writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 20 * 60_000, monsterId: decision.choice.monsterId }));
       const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, unknown>;
       // Andrang: war das Gebiet 10 Minuten durchgehend voll und gibt es einen freien oder unbekannten Platz, dorthin ausweichen.
