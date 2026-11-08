@@ -106,7 +106,14 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     parallel,
     measuredKph: (monster) => { const m = measuredKph(opts.kills, monster, parallel, now); return m ? { perHour: m.perHour, kills: m.kills } : null; },
     // Marktpreis als Quelle fuer Grundteile nur, wenn das guenstigste Angebot Stufe 0 ist (sonst waere es ein anderes Teil).
-    marketPrice: (item) => { const h = history[item]; const price = Number(h?.marketLow); return price > 0 && !(Number(h.marketLowLevel) > 0) ? { gold: price, level: 0 } : null; },
+    marketPrice: (item) => {
+      const h = history[item]; const price = Number(h?.marketLow);
+      if (price > 0 && !(Number(h.marketLowLevel) > 0)) return { gold: price, level: 0 };
+      // Kein aktives Angebot: der eigene Kaufauftrag (WTB) am Stand ist der Weg, wie das Teil tatsaechlich beschafft wird.
+      const bid = (state.standBids as AnyObj | undefined)?.[item];
+      const bidPrice = Number(bid?.price);
+      return bid && !bid.standSuppressed && bidPrice > 0 && Number(bid.quantity) > 0 ? { gold: bidPrice, level: 0, label: "WTB-Auftrag:" } : null;
+    },
     seasonal: (item) => (G.items?.[item]?.set === "holidays" ? "Saisonteil: nur zur Weihnachtszeit regulaer erhaeltlich, sonst Markt" : null),
     drops: (item) => (catalog.get(item)?.meta?.world?.drops || []) as DropRow[],
     bestiary, craft: G.craft || {}, dps, luck, rollers: Math.max(1, Math.min(3, fighters.length || 3)), goldPerHour: gold.value,

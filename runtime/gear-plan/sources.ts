@@ -38,7 +38,7 @@ export interface RouterInput {
   minKillsPerHour?: number;
   measuredKph?: (monsterId: string) => { perHour: number; kills: number } | null;
   /** Marktkauf: guenstigstes aktuelles Angebot (Gold, Stufe) oder null. */
-  marketPrice?: (item: string) => { gold: number; level: number } | null;
+  marketPrice?: (item: string) => { gold: number; level: number; label?: string } | null;
   /** Saisonteile: Hinweis, wenn das Teil nur zeitweise erhaeltlich ist (z. B. Weihnachten), sonst null. */
   seasonal?: (item: string) => string | null;
   /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
@@ -96,7 +96,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
         if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""} (${why}): 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills` };
         continue;
       }
-      const minKph = input.minKillsPerHour ?? 120;
+      const minKph = input.minKillsPerHour ?? 0; // keine Untergrenze: langsame Monster sind nur langsam
       if (kph < minKph) {
         if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""} (nur ${Math.round(kph)} Kills/h, unter ${minKph}): 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills` };
         continue;
@@ -134,7 +134,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
     const offer = input.marketPrice?.(item);
     if (offer && offer.gold > 0) {
       const hours = (offer.gold * qty) / input.goldPerHour;
-      if (hours < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `Markt: ab ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
+      if (hours < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
     }
     const recipe = input.craft[item];
     if (recipe && depth < 4) {

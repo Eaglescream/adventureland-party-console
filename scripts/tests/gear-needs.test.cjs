@@ -161,15 +161,15 @@ test('Uebergangsteil fuer leeren Slot aus dem Bestand, hoechste Stufe zuerst; be
  const e1=r.rows.find(x=>x.slot==='earring1'),e2=r.rows.find(x=>x.slot==='earring2'),am=r.rows.find(x=>x.slot==='amulet');
  assert.equal(e1.interim.level,2);assert.equal(e2.interim.level,1);assert.equal(am.interim,undefined);
 });
-test('Router: Monster, das die Gruppe nur selten legt (unter 120 Kills/h), ist keine Quelle', () => {
+test('Router: ohne ausdrueckliche Untergrenze ist auch ein langsames Monster eine Quelle, mit Untergrenze nicht', () => {
   const mk = (minKillsPerHour) => createRouter({
     drops: (i) => i === 'ore' ? [{ monsterId: 'slow', monsterName: 'Slow', rate: 0.5 }] : [],
     bestiary: new Map([['slow', { id: 'slow', hp: 100000, definition: { respawn: 1, hp: 100000 }, spawnRecords: [{ map: 'main', count: 5 }] }]]),
     craft: {}, shopPrice: () => null, dps: 100, luck: 100, rollers: 1, goldPerHour: 1e6, parallel: 1, minKillsPerHour,
   });
-  assert.equal(mk(undefined)('ore').kind, 'none');
-  assert.match(mk(undefined)('ore').text, /Kills\/h/);
-  assert.equal(mk(1)('ore').kind, 'drop');
+  assert.equal(mk(undefined)('ore').kind, 'drop');
+  assert.equal(mk(1e9)('ore').kind, 'none');
+  assert.match(mk(1e9)('ore').text, /Kills\/h/);
 });
 
 test('Bestand geht zuerst an den Charakter mit dem niedrigsten Getragenen, nicht an den mit dem hoechsten', () => {
@@ -191,4 +191,12 @@ test('Router: Zufallstausch ueber Kiste oder Edelstein ist keine Quelle, ein ech
   assert.equal(mk(['gem1', 'weaponbox', 'firestaff'])('firestaff').kind, 'none');
   assert.notEqual(mk(['open', 'statbelt', 'intbelt'])('intbelt').kind, 'none');
   assert.notEqual(mk(['firestaff'])('firestaff').kind, 'none');
+});
+
+test('Router: ohne aktives Angebot zaehlt der eigene Kaufauftrag (WTB) als Markt-Route', () => {
+  const rt = createRouter({ drops: () => [], bestiary: new Map(), craft: { firestaff: { cost: 20000, items: [[1, 'essenceoffire']] } }, shopPrice: () => null,
+    marketPrice: (i) => i === 'firestaff' ? { gold: 606375, level: 0, label: 'WTB-Auftrag:' } : null, dps: 100, luck: 100, rollers: 1, goldPerHour: 3.8e6 });
+  const r = rt('firestaff');
+  assert.equal(r.kind, 'market');
+  assert.match(r.text, /^WTB-Auftrag: 606\.375/);
 });
