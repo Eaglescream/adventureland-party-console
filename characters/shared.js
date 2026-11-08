@@ -14786,12 +14786,12 @@
   // Fan of Knives darf beim Gruppenfarmen zusaetzliche, noch unbeteiligte Monster derselben Art treffen (Pull), solange das Gruppenziel
   // bereits bekaempft wird. Ob der Pull sicher ist, rechnet die Skill-Sicherung (safePull) mit Priest-Heilung nach.
   function fanPullAllowed(target) {
-    if (!groupedFarming() || !groupedFresh() || !groupedCombat || groupedCombat.protocol !== 4 || !groupedCombat.committed) return false;
-    var main = groupedCombat.target;
-    if (!main || main.state !== "engaged" || main.id === target.id) return false;
-    if (main.map !== character.map || main.in !== character.in || main.server !== reunionRealm()) return false;
-    if (target.mtype !== main.mtype || target.target) return false;
-    return !(root.partyQueueClient && root.partyQueueClient.formation && root.partyQueueClient.formation.blocks());
+    if (!groupedFarming() || character.ctype !== "rogue" || !target || target.target) return false;
+    if (travelCombatActive() || (root.partyQueueClient && root.partyQueueClient.formation && root.partyQueueClient.formation.blocks())) return false;
+    // Das aktuell bekaempfte Ziel: gleiche Art, bereits angeschlagen oder im Kampf. Erst dann werden weitere der Art mitgenommen.
+    var main = character.target && parent.entities ? parent.entities[character.target] : null;
+    if (!main || main.id === target.id || main.type !== "monster" || main.dead || main.mtype !== target.mtype) return false;
+    return !!main.target || (Number(main.hp) < Number(main.max_hp));
   }
 
   function groupedAttackAllowed(target) {
