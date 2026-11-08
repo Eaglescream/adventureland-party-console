@@ -171,3 +171,13 @@ test('Router: Monster, das die Gruppe nur selten legt (unter 120 Kills/h), ist k
   assert.match(mk(undefined)('ore').text, /Kills\/h/);
   assert.equal(mk(1)('ore').kind, 'drop');
 });
+
+test('Bestand geht zuerst an den Charakter mit dem niedrigsten Getragenen, nicht an den mit dem hoechsten', () => {
+  const p = { id: 'q', name: 'Q', source: 'user', classKey: 'rogue', level: 1, gear: { pants: { name: 'pants', level: 9 } } };
+  const a = { name: 'HIGH', ctype: 'rogue', level: 60, slots: { pants: { name: 'pants', level: 8 } } };
+  const b = { name: 'LOW', ctype: 'rogue', level: 60, slots: { pants: { name: 'pants', level: 6 } } };
+  const r = computeNeeds({ characters: [a, b], plans: [p], assignments: [{ character: 'HIGH', planId: 'q' }, { character: 'LOW', planId: 'q' }],
+    stock: [{ name: 'pants', level: 7, count: 1, where: 'M' }], route: () => ({ kind: 'none', hours: Infinity, text: '-' }), maxHoursPerItem: 24 });
+  assert.equal(r.rows.find((x) => x.character === 'LOW' && x.slot === 'pants').stock?.level, 7);
+  assert.equal(r.rows.find((x) => x.character === 'HIGH' && x.slot === 'pants').stock, undefined);
+});

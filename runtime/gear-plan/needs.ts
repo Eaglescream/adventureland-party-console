@@ -119,6 +119,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
   }
   const needBase: { row: NeedRow; wish: SlotWish }[] = [];
   const stepRows: { row: NeedRow; copies: number; scrollHours: number }[] = [];
+  // Wer am wenigsten traegt, bekommt zuerst ein Stueck aus dem Bestand: ein +7 geht an den Charakter mit +6, nicht an den mit +8, der es nur als Rohling braeuchte.
+  unmet.sort((a, b) => (a.row.worn?.level ?? -1) - (b.row.worn?.level ?? -1));
   for (const entry of unmet) {
     const accepted = [entry.wish, ...(entry.wish.any || [])];
     const lower = take(stock, accepted, "lower");
