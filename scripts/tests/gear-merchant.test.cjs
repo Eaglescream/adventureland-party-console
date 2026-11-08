@@ -183,3 +183,20 @@ test('Verkaufsregeln fuer Plan-Teile werden entfernt, fremde bleiben',()=>{
  const un=planMerchant(rows,state).filter(x=>x.kind==='unsell');
  assert.deepEqual(un.map(x=>x.item.name),['wattire']);
 });
+
+test('Verkaufsregeln fallen nur fuer Teile weg, die im aktuellen Gearing der Online-Charaktere gebraucht werden',()=>{
+ const rows=[row('H','chest','have','wattire',5,'M')];
+ const rules={a:{item:{name:'wattire',level:0}},b:{item:{name:'wattire',level:7}}};
+ const names=(roster)=>planMerchant(rows,st({autoNpcSales:rules,roster})).filter(x=>x.kind==='unsell').map(x=>x.item.level);
+ assert.deepEqual(names([{name:'H',online:true}]),[0]);
+ assert.deepEqual(names([{name:'Other',online:true},{name:'H',online:false}]),[]);
+});
+
+test('Ein Teil im Beutel, das erst angelegt werden soll (leerer Slot oder niedrigere getragene Stufe), wird nicht abgeholt',()=>{
+ const mk=(worn)=>[{character:'R',slot:'helmet',status:'upgrade',item:'helmet',level:9,worn,steps:{kind:'upgrade',copies:1,scrollHours:0,feasible:true},stock:{name:'helmet',level:5,count:1,where:'Bank items0'}}];
+ const state=st({characters:{M:{items:[]},R:{items:[{slot:1,item:{name:'helmet',level:5}}]}},autoItemMarks:{M:{}}});
+ const n=(worn)=>planMerchant(mk(worn),state).filter(x=>x.kind==='collect').length;
+ assert.equal(n(undefined),0);
+ assert.equal(n({name:'helmet',level:3}),0);
+ assert.equal(n({name:'helmet',level:6}),1);
+});

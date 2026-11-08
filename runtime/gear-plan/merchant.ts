@@ -185,18 +185,25 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
       if (!it || it.l || it.b || !wantedLevel.has(it.name)) continue;
       const lvl = Number(it.level) || 0;
       if (lvl >= (wantedLevel.get(it.name) ?? 0) || equipping.has(`${owner}|${it.name}|${lvl}`)) continue;
+      // Ein Teil, das der Charakter erst anlegen soll (Slot leer oder niedrigere Stufe desselben Teils getragen), wird nicht abgeholt.
+      if (rows.some((r) => r.character === owner && r.item === it.name && (!r.worn || (r.worn.name === it.name && (Number(r.worn.level) || 0) < lvl)))) continue;
       const key = `${it.name}@+${lvl}`;
       if (collectMarks[key] !== undefined || (lvl === 0 && collectMarks[it.name] !== undefined) || marked.has(`c:${key}`)) continue;
       marked.add(`c:${key}`);
       out.push({ kind: "collect", character: merchant, target: owner, item: { name: it.name, level: lvl }, why: `${it.name} +${lvl} bei ${owner}: automatisch zum Haendler holen (zum Hochstufen)` });
     }
   }
-  // Verkaufsregeln fuer Teile des Plans widersprechen dem Hochstufen (der Haendler verkauft sonst die Grundteile): entfernen.
-  const planNames = new Set<string>();
-  for (const r of rows) { if (r.item) planNames.add(r.item); if (r.stock?.name) planNames.add(r.stock.name); if (r.worn?.name) planNames.add(r.worn.name); }
+  // Verkaufsregeln werden nur entfernt, wenn das Teil im aktuellen Gearing gebraucht wird: Zeile eines aktuell online befindlichen Charakters,
+  // Teil als Ziel oder Grundteil (Stufe nicht ueber der Zielstufe der Zeile). Regeln fuer andere Charaktere oder Stufen bleiben bestehen.
+  const online = new Set(((state.roster || []) as AnyObj[]).filter((r) => r?.online).map((r) => String(r.name)));
+  const needed = new Map<string, number>();
+  for (const r of rows) {
+    if (online.size && !online.has(r.character)) continue;
+    for (const name of [r.item, r.stock?.name]) if (name) needed.set(name, Math.max(needed.get(name) ?? -1, Number(r.level) || 0));
+  }
   for (const rule of Object.values((state.autoNpcSales || {}) as Record<string, AnyObj>)) {
     const it = rule?.item;
-    if (it && planNames.has(it.name)) out.push({ kind: "unsell", character: merchant, target: merchant, item: it, why: `Verkaufsregel fuer ${it.name} +${it.level ?? 0} entfernt (Teil gehoert zum Gearplan)` });
+    if (it && needed.has(it.name) && (Number(it.level) || 0) <= (needed.get(it.name) ?? 0)) out.push({ kind: "unsell", character: merchant, target: merchant, item: it, why: `Verkaufsregel fuer ${it.name} +${it.level ?? 0} entfernt (Teil gehoert zum aktuellen Gearing)` });
   }
   return out;
 }
