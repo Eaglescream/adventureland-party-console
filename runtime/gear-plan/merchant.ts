@@ -62,8 +62,8 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
         // Upgrades bis +5 in einem Zug (Fehlschlaege sind dort billig), darueber Stufe fuer Stufe; Compounds laufen ueber den Compound-Pfad stufenweise.
         return Math.max(t, Math.min(UPGRADE_BULK, cap));
       };
-      // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die hoechste Zielstufe, sonst wuerde die Regel hin und her springen.
-      const tiers = Math.max(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
+      // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die niedrigste Zielstufe. So bekommt zuerst der Charakter mit dem kleinsten Stand sein Teil, danach rueckt die Regel nach.
+      const tiers = Math.min(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
       const rule = (state.autoUpgradeMarks?.[merchant] || {})[key];
       const ruleTiers = Number(rule && typeof rule === "object" ? rule.tiers : rule);
       // Menge 0 = aufgebraucht: der Server lehnt Aenderungen daran ab, solange keine Menge >= 1 mitgeschickt wird.
