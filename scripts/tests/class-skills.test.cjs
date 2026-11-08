@@ -224,7 +224,7 @@ test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach 
   const second=e.attack(a);if(second)await second;e.stop();return r.calls.filter(d=>d.skill==='fanofknives').length===2;
  };
  assert.equal(await run(900),true);
- assert.equal(await run(500),false);
+ assert.equal(await run(300),false);
 });
 
 test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden aber nicht',()=>{

@@ -36,9 +36,9 @@ export function createSkillEngine(ports: SkillPorts) {
       .filter(id => unlocked(w, id) && cost(w, id) <= w.actor.mp - reserve(w))
       .map(id => cost(w, id)));
     const credit = budget.observe(w.now, w.actor.mp, w.actor.mp - reserve(w), cap);
-    // Reichlich Mana (nach dem Wurf mindestens 40 % des Pools) und ein Mehrfachangriff auf mindestens zwei Ziele: kein Budget-Limit.
+    // Reichlich Mana (nach dem Wurf mindestens 25 % des Pools) und ein Mehrfachangriff auf mindestens zwei Ziele: kein Budget-Limit.
     // Das Budget soll den Pool schuetzen, nicht ungenutztes Mana horten; ein Fan of Knives auf mehrere Ziele ist der beste Gegenwert.
-    const rich = d.targets.length >= 2 && !!w.skills[d.skill]?.multi && w.actor.mp - cost(w, d.skill) >= w.actor.max_mp * 0.4;
+    const rich = d.targets.length >= 2 && !!w.skills[d.skill]?.multi && w.actor.mp - cost(w, d.skill) >= w.actor.max_mp * 0.25;
     if (d.category === 'damage' && !unrestrictedCleave(w, d) && w.context.mode !== 'event' && !rich && credit < cost(w, d.skill)) {
       report(w, d, 'skipped', 'sustained farming MP budget'); return false;
     }
