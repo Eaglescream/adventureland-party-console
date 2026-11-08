@@ -68,7 +68,17 @@ function safePull(w: SkillWorld, d: SkillDecision): boolean {
   const pulled = new Set(d.targets.filter(t => !t.target).map(t => t.id));
   if (!pulled.size) return true;
   const context = { ...w.context, monsters: w.context.monsters.map(m => pulled.has(m.id) ? { ...m, target: w.actor.name } : m) };
-  return w.actor.hp - incomingDps({ ...w, context }, w.actor) * 2 > w.actor.max_hp * .3;
+  const incoming = incomingDps({ ...w, context }, w.actor);
+  // Heilung durch einen Priest in der Naehe zaehlt mit (die Haelfte seiner Heilleistung, er heilt auch andere). Spitzenschaden darf sie nicht ersetzen:
+  // ohne Heilung muss der Rogue trotzdem zweieinhalb Sekunden Schaden ueberstehen.
+  const net = Math.max(0, incoming - healSupport(w));
+  return w.actor.hp - net * 2 > w.actor.max_hp * .3 && w.actor.hp - incoming * 2.5 > 0;
+}
+/** Heilung pro Sekunde, mit der ein Priest in Reichweite den Akteur voraussichtlich versorgt (konservativ: halbe Leistung). */
+export function healSupport(w: SkillWorld): number {
+  return w.context.allies.filter(a => a.ctype === 'priest' && a.name !== w.actor.name && !a.rip && a.hp > 0 && a.mp >= cost(w, 'heal') &&
+    Math.hypot(Number(a.x) - Number(w.actor.x), Number(a.y) - Number(w.actor.y)) <= 300)
+    .reduce((sum, a) => sum + Number(a.attack || 0) * Math.max(1, Number(a.frequency) || 1) * .5, 0);
 }
 export function blocked(w: SkillWorld, d: SkillDecision, pending = 0): string | null {
   if (w.context.mode === 'blocked' || w.actor.rip) return 'combat activity blocked';

@@ -226,3 +226,19 @@ test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach 
  assert.equal(await run(900),true);
  assert.equal(await run(500),false);
 });
+
+test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden aber nicht',()=>{
+ const mk=(withPriest)=>{
+  const r=fixture('rogue');r.actor.hp=4000;r.actor.max_hp=4000;r.actor.armor=0;
+  if(withPriest)r.ally('Priest',{ctype:'priest',attack:800,frequency:1,mp:2000,hp:4000,x:5,y:0});
+  const ts=['a','b','c','d','e'].map(id=>r.add(id,{attack:273,frequency:1,hp:100}));
+  r.w.context.mode='scatter';
+  return {r,ts};
+ };
+ const without=mk(false),withHeal=mk(true);
+ const fan=(x)=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(without),'unsafe combined pull');
+ assert.equal(fan(withHeal),null);
+ withHeal.ts.forEach(t=>t.attack=2000);
+ assert.equal(fan(withHeal),'unsafe combined pull');
+});
