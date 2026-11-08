@@ -32,20 +32,20 @@ test('ein Bestandsteil wird nur einmal vergeben', () => {
   const two = { ...plan, gear: { ring1: { name: 'suckerpunch', level: 1 }, ring2: { name: 'suckerpunch', level: 1 } } };
   const r = computeNeeds({ characters: [{ ...chr, slots: {} }], plans: [two], assignments: [{ character: 'R', planId: 'p' }],
     stock: [{ name: 'suckerpunch', level: 1, count: 1, where: 'Bank' }], route, maxHoursPerItem: 24 });
-  assert.deepEqual(r.rows.filter((x) => x.slot.startsWith('ring')).map((x) => x.status).sort(), ['have', 'slow']);
+  assert.deepEqual(r.rows.filter((x) => x.slot.startsWith('ring')).map((x) => x.status).sort(), ['farm', 'have']);
 });
 test('Alternativen: die schnellere Route gewinnt', () => {
   const r = run([]);
   assert.equal(row(r, 'cape').item, 'cape');
   assert.equal(row(r, 'cape').status, 'farm');
 });
-test('gleiche Teile werden zusammengefasst und zu langsame als slow markiert', () => {
+test('gleiche Teile werden zusammengefasst und lange Routen bleiben farm (keine Zeitgrenze)', () => {
   const r = run([]);
   const sp = r.shopping.find((s) => s.item === 'suckerpunch');
   assert.equal(sp.qty, 1); // ring1 getragen, ring2 fehlt
-  assert.equal(sp.status, 'slow'); // 40 h > 24 h
+  assert.equal(sp.status, 'farm'); // 40 h: keine Zeitgrenze
   assert.equal(r.shopping.find((s) => s.item === 'dexbelt').status, 'manual');
-  assert.equal(r.farmHours, 5);
+  assert.equal(r.farmHours, 45); // alle Routen zaehlen, keine Zeitgrenze
 });
 test('Router: Craft summiert Zutaten, Laden schlaegt langsamen Drop', () => {
   const rt = createRouter({
@@ -106,12 +106,12 @@ test('Router: gemessene Rate ersetzt die Schaetzung und wird so benannt', () => 
   assert.ok(real.hours < est.hours);
 });
 
-test('Marktwert als Grenze: Farmen unter dem Kaufpreis ist nie slow, ohne Marktpreis gilt die feste Grenze', () => {
+test('Keine Zeitgrenze: Status ist unabhaengig von Marktwert und Dauer', () => {
   const sp = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: { ring1: { name: 'suckerpunch', level: 0 } } };
   const run = (marketHours) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: {} }], plans: [sp], assignments: [{ character: 'R', planId: 'p' }],
     stock: [], route: () => ({ kind: 'drop', hours: 61, text: 't' }), maxHoursPerItem: 24, marketHours });
-  assert.equal(run(undefined).rows.find((r) => r.slot === 'ring1').status, 'slow');
-  assert.equal(run(() => null).rows.find((r) => r.slot === 'ring1').status, 'slow');
+  assert.equal(run(undefined).rows.find((r) => r.slot === 'ring1').status, 'farm');
+  assert.equal(run(() => null).rows.find((r) => r.slot === 'ring1').status, 'farm');
   assert.equal(run(() => 368).rows.find((r) => r.slot === 'ring1').status, 'farm');
 });
 
@@ -147,10 +147,10 @@ test('Bestandsteil mit niedriger Stufe: nur die fehlenden Teile und Rollen werde
   assert.equal(e.scrollHours, 3);
 });
 
-test('Marktgrenze skaliert mit der Zahl der Grundteile', () => {
+test('Dauer und Marktwert aendern den Status nicht', () => {
   const run = (marketHours) => levelRun({ levelCost: () => ({ copies: 7, scrollHours: 0, kind: 'compound', feasible: true }), maxHoursPerItem: 24, marketHours });
   assert.equal(run(() => 105).shopping.find((s) => s.item === 'suckerpunch').status, 'farm'); // 70 h <= 7 x 105 h
-  assert.equal(run(() => 5).shopping.find((s) => s.item === 'suckerpunch').status, 'slow');   // 70 h > 7 x 5 h und > 24 h
+  assert.equal(run(() => 5).shopping.find((s) => s.item === 'suckerpunch').status, 'farm');
 });
 test('Uebergangsteil fuer leeren Slot aus dem Bestand, hoechste Stufe zuerst; belegter Slot bekommt keins',()=>{
  const {computeNeeds}=require('../../runtime/gear-plan/needs.ts');

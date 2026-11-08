@@ -3,10 +3,10 @@ const { chooseFarmTarget } = require('../../runtime/gear-plan/farm.ts');
 const t = (monsterId, attack, hp, item, hours = 1, qty = 1) => ({ monsterId, attack, hp, item, qty, hours });
 const entry = (item, status, targets, kind = 'drop') => ({ item, qty: 1, characters: ['R'], status, hours: 1, maxLevel: 0, route: { kind, hours: 1, text: '', targets } });
 
-test('das schwaechste Monster kommt zuerst, auch wenn ein staerkeres schneller waere', () => {
-  const d = chooseFarmTarget([entry('a', 'farm', [t('boss1', 500, 90000, 'a', 0.5)]), entry('b', 'farm', [t('crab', 24, 400, 'b', 9)])], { maxHoursPerItem: 24 });
-  assert.equal(d.choice.monsterId, 'crab');
-  assert.deepEqual(d.candidates.map((c) => c.monsterId), ['crab', 'boss1']);
+test('das Ziel mit den wenigsten Stunden kommt zuerst, die Gefahrengrenze bleibt', () => {
+  const d = chooseFarmTarget([entry('a', 'farm', [t('mid', 300, 9000, 'a', 0.5)]), entry('b', 'farm', [t('crab', 24, 400, 'b', 9)])], { maxHoursPerItem: 24 });
+  assert.equal(d.choice.monsterId, 'mid');
+  assert.deepEqual(d.candidates.map((c) => c.monsterId), ['mid', 'crab']);
 });
 test('mehrere Teile vom gleichen Monster werden zusammengefasst', () => {
   const d = chooseFarmTarget([entry('a', 'farm', [t('crab', 24, 400, 'a', 2)]), entry('b', 'farm', [t('crab', 24, 400, 'b', 3)])], { maxHoursPerItem: 24 });

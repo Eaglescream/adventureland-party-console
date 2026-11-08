@@ -37,7 +37,8 @@ export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: 
       else { const found = slow.find((x) => x.monsterId === row.monsterId && x.mapId === row.mapId)!; if (found !== row) { found.items = row.items; found.hours = row.hours; } }
     }
   }
-  const quick = [...byMonster.values()].sort((a, b) => a.attack - b.attack || a.hp - b.hp || a.hours - b.hours);
+  // Reihenfolge nach Aufwand: das Ziel mit den wenigsten Stunden zuerst (schwaechere Monster sterben schneller und sind darin schon eingerechnet).
+  const quick = [...byMonster.values()].sort((a, b) => a.hours - b.hours || a.attack - b.attack || a.hp - b.hp);
   slow.sort((a, b) => a.attack - b.attack || a.hours - b.hours);
   const candidates = [...quick, ...slow];
   candidates.forEach((c, i) => {

@@ -203,7 +203,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
   const shopping: ShoppingEntry[] = [];
   for (const [key, group] of groups) {
     if (group.direct) {
-      const status = group.direct.hours > group.limit * Math.max(1, group.pieces) ? "slow" : "farm";
+      // Keine Zeitgrenze: was rechnerisch lange dauert, dauert eben lange (Reihenfolge entscheidet die Farm-Auswahl).
+      const status = "farm";
       for (const r of group.rows) r.status = status;
       shopping.push({ item: key.replace("@kauf", ""), qty: group.qty, characters: [...group.characters], status, hours: group.direct.hours * group.qty, maxLevel: group.maxLevel, scrollHours: 0,
         route: { kind: "market", hours: group.direct.hours * group.qty, gold: group.direct.gold * group.qty, text: `Markt: Stufe +${group.direct.level} ab ${Math.round(group.direct.gold).toLocaleString("de-DE")} Gold` } });
@@ -217,7 +218,7 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     // Erlaubt: die feste Grenze je Teil, oder was der Kauf aller Grundteile am Markt kosten wuerde (je Grundteil).
     const marketEach = input.marketHours?.(item);
     const allowed = Math.max(group.limit * Math.max(1, group.pieces), marketEach != null && Number.isFinite(marketEach) ? marketEach * group.qty : 0);
-    const status = manual ? "manual" : total > allowed ? "slow" : "farm";
+    const status = manual ? "manual" : "farm";
     for (const r of group.rows) if (r.status !== "manual") r.status = status;
     shopping.push({ item, qty: group.qty, characters: [...group.characters], status, route: group.qty > 0 ? route : { kind: "none", hours: 0, text: "nur Schriftrollen" }, hours: total, maxLevel: group.maxLevel, scrollHours: group.scrollHours });
   }
