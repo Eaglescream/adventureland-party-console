@@ -176,3 +176,10 @@ test('Weit unter dem Getragenen liegendes Teil wird nicht zum Hochstufen markier
  assert.equal(planMerchant([{...r,level:9,stock:{name:'coat',level:0,count:1,where:'M'}}],state).filter(x=>x.kind==='upgradeMark').length,0);
  assert.equal(planMerchant([{...r,level:9,stock:{name:'coat',level:6,count:1,where:'M'}}],{...state,characters:{M:{items:[{slot:3,item:{name:'coat',level:6}}]}}}).filter(x=>x.kind==='upgradeMark').length,1);
 });
+
+test('Verkaufsregeln fuer Plan-Teile werden entfernt, fremde bleiben',()=>{
+ const rows=[row('H','chest','have','wattire',9,'M')];
+ const state=st({autoNpcSales:{a:{item:{name:'wattire',level:0}},b:{item:{name:'crabclaw',level:0}}}});
+ const un=planMerchant(rows,state).filter(x=>x.kind==='unsell');
+ assert.deepEqual(un.map(x=>x.item.name),['wattire']);
+});

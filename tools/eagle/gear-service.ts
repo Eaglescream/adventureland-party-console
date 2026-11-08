@@ -162,7 +162,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
       const steps = planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)
-        .map((step) => ({ step, body: stepCommand(step) }))
+        .map((step) => ({ step, body: step.kind === "unsell" ? ({ type: "unsell", item: step.item } as Record<string, unknown>) : stepCommand(step) }))
         .filter((x): x is { step: typeof x.step; body: NonNullable<typeof x.body> } => !!x.body);
       // Auftragsbuch: ein Schritt laeuft, bis er verschwindet (Fortschritt); erst nach 15 Minuten wird wiederholt, dann gemeldet.
       const book0 = readJobs();
@@ -179,7 +179,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         const physical = ["stat", "give", "withdraw", "equip"].includes(step.kind);
         const skip = (): void => { if (book0[key]) book[key] = book0[key]!; else delete book[key]; };
         if (physical ? sentPhysical >= 6 : sent >= 20) { skip(); continue; }
-        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) { skip(); continue; }
+        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell"].includes(step.kind)) { skip(); continue; }
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) { skip(); continue; }
         let times = 1;
         if (step.kind === "buy") {
@@ -187,6 +187,10 @@ export function createGearService(root: string, data: string, port = 3010) {
           times = price > 0 ? Math.min(step.count, Math.floor(budget / price)) : 0;
           if (times < 1) { skip(); continue; }
           budget -= times * price;
+        }
+        if (step.kind === "unsell") {
+          const r = await fetch(`${base}/party-api/merchant/auto-npc-sale`, { method: "POST", headers, body: JSON.stringify({ action: "remove", item: step.item }) });
+          sent += 1; note("merchant", { step: "unsell", target: step.target, item: step.item, times: 1, why: step.why, http: r.status }); continue;
         }
         let status = 0;
         for (let n = 0; n < times; n++) status = (await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify(body) })).status;

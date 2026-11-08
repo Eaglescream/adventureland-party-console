@@ -15,6 +15,7 @@ export type MerchantStep =
   | { kind: "upgradeRuleUpdate"; character: string; target: string; ruleKey: string; tiers: number; quantity?: number; why: string }
   | { kind: "buy"; character: string; target: string; item: { name: string }; count: number; why: string }
   | { kind: "collect"; character: string; target: string; item: { name: string; level: number }; why: string }
+  | { kind: "unsell"; character: string; target: string; item: AnyObj; why: string }
   | { kind: "stat"; character: string; target: string; slot: number; item: AnyObj; statType: string; why: string }
   | { kind: "note"; target: string; item: string; why: string };
 /** Bewertet einen Schritt (Offering-Check); fehlt er, wird nicht geprueft. */
@@ -190,6 +191,13 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
       out.push({ kind: "collect", character: merchant, target: owner, item: { name: it.name, level: lvl }, why: `${it.name} +${lvl} bei ${owner}: automatisch zum Haendler holen (zum Hochstufen)` });
     }
   }
+  // Verkaufsregeln fuer Teile des Plans widersprechen dem Hochstufen (der Haendler verkauft sonst die Grundteile): entfernen.
+  const planNames = new Set<string>();
+  for (const r of rows) { if (r.item) planNames.add(r.item); if (r.stock?.name) planNames.add(r.stock.name); if (r.worn?.name) planNames.add(r.worn.name); }
+  for (const rule of Object.values((state.autoNpcSales || {}) as Record<string, AnyObj>)) {
+    const it = rule?.item;
+    if (it && planNames.has(it.name)) out.push({ kind: "unsell", character: merchant, target: merchant, item: it, why: `Verkaufsregel fuer ${it.name} +${it.level ?? 0} entfernt (Teil gehoert zum Gearplan)` });
+  }
   return out;
 }
 
@@ -203,6 +211,7 @@ export function stepCommand(step: MerchantStep): AnyObj | null {
     case "upgradeRule": return { character: step.character, type: "auto-upgrade-mark", item: step.item, slot: -1, tiers: step.tiers };
     case "buy": return { character: step.character, type: "buy-copy", item: step.item };
     case "collect": return { character: step.character, type: "auto-item-mark", item: step.item, mode: "merchant", action: "set" }
+    case "unsell": return null;
     case "stat": return { character: step.character, type: "stat-scroll-mark", slot: step.slot, item: step.item, statType: step.statType };
     case "rule": return { character: step.character, type: "upgrade-offering-rule", rule: step.rule };
     case "compound": return { character: step.character, type: "auto-compound-mark", item: step.item, targetTier: step.targetTier };
