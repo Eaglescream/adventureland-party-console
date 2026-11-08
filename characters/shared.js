@@ -6886,6 +6886,20 @@
     var definition = G.items[item && item.name] || {};
     return ["helmet", "pants", "chest", "weapon", "amulet", "earring", "shoes", "gloves", "ring", "shield", "belt", "source", "orb", "quiver", "cape", "misc_offhand", "tool"].includes(definition.type);
   }
+  // Ringe und Ohrringe haben zwei Slots. Das Spiel waehlt ohne Angabe selbst und tauscht dabei ein gleichwertiges Stueck statt des schwaechsten.
+  // Deshalb: leeren Slot nehmen, sonst den mit der niedrigsten Stufe (bei Gleichstand den ersten).
+  function pairedEquipSlot(item) {
+    var type = (G.items[item && item.name] || {}).type;
+    var pair = type === "ring" ? ["ring1", "ring2"] : type === "earring" ? ["earring1", "earring2"] : null;
+    if (!pair) return undefined;
+    var best = null, bestLevel = Infinity;
+    pair.forEach(function (name) {
+      var worn = character.slots && character.slots[name];
+      var level = worn ? Number(worn.level) || 0 : -1;
+      if (level < bestLevel) { best = name; bestLevel = level; }
+    });
+    return best || undefined;
+  }
   async function equipDashboardItem(command) {
     if (!isDashboardEquipment(command.item)) throw new Error("item is not equipment; use its explicit Use action instead");
     if (root.partyPorcupineEquipment) await root.partyPorcupineEquipment.manual();
@@ -6899,7 +6913,7 @@
     // class-specific weapon and paired ring/earring selection native too.
     var previousHands = character.ctype === "merchant" && gatheringSession
       ? {mainhand:fingerprint(character.slots.mainhand),offhand:fingerprint(character.slots.offhand)} : null;
-    await equip(slot);
+    await equip(slot, pairedEquipSlot(command.item));
     // Gathering owns temporary tools, but manual choices own the loadout that
     // gets restored afterwards. Update only hands changed by this native equip;
     // equipping armor or an orb must not save an active tool as the normal hand.
@@ -6956,7 +6970,7 @@
         // in inventory.
         if (twoHanded && character.slots && character.slots.offhand)
           await unequip("offhand");
-        await equip(slot);
+        await equip(slot, pairedEquipSlot(items[i]));
         await sleep(250);
         var equippedNow = Object.keys(character.slots || {}).some(function (equippedSlot) {
           return sameItemState(character.slots[equippedSlot], items[i]);
