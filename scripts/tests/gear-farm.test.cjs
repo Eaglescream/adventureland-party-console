@@ -14,12 +14,16 @@ test('mehrere Teile vom gleichen Monster werden zusammengefasst', () => {
   assert.equal(d.choice.hours, 5);
   assert.equal(d.choice.items.length, 2);
 });
-test('slow und manual werden uebersprungen und begruendet; slow nur auf Wunsch', () => {
-  const list = [entry('s', 'slow', [t('crab', 24, 400, 's', 99)]), entry('m', 'manual', [])];
-  const d = chooseFarmTarget(list, { maxHoursPerItem: 24 });
-  assert.equal(d.choice, null);
-  assert.equal(d.skipped.length, 2);
-  assert.equal(chooseFarmTarget(list, { maxHoursPerItem: 24, allowSlow: true }).choice.monsterId, 'crab');
+test('slow ist nur Rueckfall: erst schnelle Ziele, ohne schnelles Ziel wird das langsame genommen; manual faellt weg', () => {
+  const slow = entry('s', 'slow', [t('ghost', 200, 400, 's', 900)]);
+  const quick = entry('q', 'farm', [t('crab', 24, 400, 'q', 2)]);
+  const both = chooseFarmTarget([slow, quick], { maxHoursPerItem: 24 });
+  assert.equal(both.choice.monsterId, 'crab');
+  assert.deepEqual(both.candidates.map((c) => c.monsterId), ['crab', 'ghost']);
+  assert.equal(chooseFarmTarget([slow], { maxHoursPerItem: 24 }).choice.monsterId, 'ghost');
+  const manual = chooseFarmTarget([entry('m', 'manual', [])], { maxHoursPerItem: 24 });
+  assert.equal(manual.choice, null);
+  assert.equal(manual.skipped.length, 1);
 });
 test('Markt- und Ladenposten brauchen kein Monster', () => {
   const d = chooseFarmTarget([entry('x', 'farm', undefined, 'market')], { maxHoursPerItem: 24 });
@@ -39,8 +43,8 @@ test('gesperrte Monster werden nicht gewaehlt, das naechste kommt dran',()=>{
  const d=chooseFarmTarget(shop,{maxHoursPerItem:24,exclude:['mummy']});
  assert.equal(d.choice.monsterId,'wolf');assert.ok(d.skipped.some(x=>/gesperrt/.test(x)));
 });
-test('Ziele mit unsinnig langer Dauer werden nicht gewaehlt', () => {
+test('Ohne gesetzte Obergrenze wird auch ein sehr langes Ziel genommen, mit Obergrenze nicht', () => {
   const shop = (hours) => [{ item: 'a', qty: 1, characters: ['x'], status: 'farm', hours, maxLevel: 0, scrollHours: 0, route: { kind: 'drop', hours, targets: [t('ghost', 200, 12000, 'a', hours)] } }];
-  assert.equal(chooseFarmTarget(shop(669), { maxHoursPerItem: 24 }).choice, null);
-  assert.equal(chooseFarmTarget(shop(142), { maxHoursPerItem: 24 }).choice.monsterId, 'ghost');
+  assert.equal(chooseFarmTarget(shop(669), { maxHoursPerItem: 24 }).choice.monsterId, 'ghost');
+  assert.equal(chooseFarmTarget(shop(669), { maxHoursPerItem: 24, maxTargetHours: 300 }).choice, null);
 });
