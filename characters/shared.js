@@ -14788,10 +14788,10 @@
   function fanPullAllowed(target) {
     if (!groupedFarming() || character.ctype !== "rogue" || !target || target.target) return false;
     if (travelCombatActive() || (root.partyQueueClient && root.partyQueueClient.formation && root.partyQueueClient.formation.blocks())) return false;
-    // Das aktuell bekaempfte Ziel: gleiche Art, bereits angeschlagen oder im Kampf. Erst dann werden weitere der Art mitgenommen.
-    var main = character.target && parent.entities ? parent.entities[character.target] : null;
-    if (!main || main.id === target.id || main.type !== "monster" || main.dead || main.mtype !== target.mtype) return false;
-    return !!main.target || (Number(main.hp) < Number(main.max_hp));
+    // Die Gruppe kaempft bereits gegen diese Art: irgendein Monster derselben Art greift ein Gruppenmitglied an. Erst dann werden weitere mitgenommen.
+    return Object.values(parent.entities || {}).some(function (e) {
+      return e && e.visible !== false && !e.dead && e.type === "monster" && e.id !== target.id && e.mtype === target.mtype && isAttackingPartyMember(e);
+    });
   }
 
   function groupedAttackAllowed(target) {
@@ -15074,7 +15074,7 @@
     if (huntTravel && typeof unfinishedFight === "function" && unfinishedFight()) return reject("unfinished group fight");
     // An area cast validates all its victims, including secondary attackers.
     // The single-target selection lock must not veto those actual victims.
-    if (!huntTravel && skill !== 'cleave' && typeof leaderLockAllows === "function" && !leaderLockAllows(target)) return reject("group target lock");
+    if (!huntTravel && skill !== 'cleave' && skill !== 'fanofknives' && typeof leaderLockAllows === "function" && !leaderLockAllows(target)) return reject("group target lock");
     if (target.mtype === "tinyp" && (typeof rareTarget !== "function" || !rareTarget() || rareTarget().id !== target.id)) return reject("rare target policy");
     if (typeof rareTarget === "function" && rareTarget() && rareTarget().id === target.id) return true;
     if (target.type === "character") return validAbtestingOpponent(target);
