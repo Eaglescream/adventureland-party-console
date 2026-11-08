@@ -54,6 +54,8 @@ export interface FarmSettings {
   /** Haendler-Routine: verteilen, upgraden, compounden fuer den Plan (nur mit Farm-Schalter an). */
   autoMerchant: boolean;
   maxHoursPerItem: number;
+  /** Fest gewaehltes Farmziel (Monster-ID), z. B. "crab": wird genommen, solange es ein Plan-Teil liefert. Leer: der Planer waehlt. */
+  pin?: string;
   characters: string[];
 }
 

@@ -181,3 +181,14 @@ test('Bestand geht zuerst an den Charakter mit dem niedrigsten Getragenen, nicht
   assert.equal(r.rows.find((x) => x.character === 'LOW' && x.slot === 'pants').stock?.level, 7);
   assert.equal(r.rows.find((x) => x.character === 'HIGH' && x.slot === 'pants').stock, undefined);
 });
+
+test('Router: Zufallstausch ueber Kiste oder Edelstein ist keine Quelle, ein echter Drop schon', () => {
+  const bestiary = new Map([['m', { id: 'm', hp: 100, definition: { respawn: 1, hp: 100 }, spawnRecords: [{ map: 'main', count: 5 }] }]]);
+  const mk = (path) => createRouter({
+    drops: () => [{ monsterId: 'm', monsterName: 'M', rate: 0.01, acquisitionPath: path }],
+    bestiary, craft: {}, shopPrice: () => null, dps: 100, luck: 100, rollers: 1, goldPerHour: 1e6,
+  });
+  assert.equal(mk(['gem1', 'weaponbox', 'firestaff'])('firestaff').kind, 'none');
+  assert.notEqual(mk(['open', 'statbelt', 'intbelt'])('intbelt').kind, 'none');
+  assert.notEqual(mk(['firestaff'])('firestaff').kind, 'none');
+});

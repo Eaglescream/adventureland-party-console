@@ -11,7 +11,7 @@ export interface FarmChoice {
 }
 export interface FarmDecision { choice: FarmChoice | null; candidates: FarmChoice[]; skipped: string[] }
 
-export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: number; maxHoursPerItem: number; allowSlow?: boolean; exclude?: string[]; maxTargetHours?: number }): FarmDecision {
+export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: number; maxHoursPerItem: number; allowSlow?: boolean; exclude?: string[]; maxTargetHours?: number; pin?: string }): FarmDecision {
   const byMonster = new Map<string, FarmChoice>();
   const skipped: string[] = [];
   // Zwei Klassen: sofort lohnende Ziele und solche ueber der Zeitgrenze. Letztere werden erst genommen, wenn kein schnelles Ziel da ist:
@@ -40,10 +40,15 @@ export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: 
   // Reihenfolge nach Aufwand: das Ziel mit den wenigsten Stunden zuerst (schwaechere Monster sterben schneller und sind darin schon eingerechnet).
   const quick = [...byMonster.values()].sort((a, b) => a.hours - b.hours || a.attack - b.attack || a.hp - b.hp);
   slow.sort((a, b) => a.attack - b.attack || a.hours - b.hours);
-  const candidates = [...quick, ...slow];
+  let candidates = [...quick, ...slow];
+  // Festes Ziel des Nutzers: zuerst, solange es ein Plan-Teil liefert (die Gefahrengrenze gilt weiterhin).
+  const pinned = opts.pin ? candidates.find((c) => c.monsterId === opts.pin) : undefined;
+  if (pinned) candidates = [pinned, ...candidates.filter((c) => c !== pinned)];
   candidates.forEach((c, i) => {
-    c.reason = i === 0
-      ? `schwaechstes Ziel (Angriff ${c.attack}, HP ${Math.round(c.hp / 1000)}k) fuer ${c.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}`
+    c.reason = i === 0 && pinned
+      ? `festes Ziel ${c.monsterId} (vom Nutzer gewaehlt) fuer ${c.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}`
+      : i === 0
+      ? `kuerzeste Dauer (${Math.round(c.hours)} h, Angriff ${c.attack}, HP ${Math.round(c.hp / 1000)}k) fuer (Angriff ${c.attack}, HP ${Math.round(c.hp / 1000)}k) fuer ${c.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}`
       : `danach: Angriff ${c.attack}`;
   });
   return { choice: candidates[0] ?? null, candidates, skipped };

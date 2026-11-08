@@ -48,3 +48,12 @@ test('Ohne gesetzte Obergrenze wird auch ein sehr langes Ziel genommen, mit Ober
   assert.equal(chooseFarmTarget(shop(669), { maxHoursPerItem: 24 }).choice.monsterId, 'ghost');
   assert.equal(chooseFarmTarget(shop(669), { maxHoursPerItem: 24, maxTargetHours: 300 }).choice, null);
 });
+
+test('festes Ziel (pin) kommt zuerst, auch wenn ein anderes weniger Stunden braucht', () => {
+  const list = [entry('a', 'farm', [t('cgoo', 320, 2400, 'a', 45)]), entry('b', 'farm', [t('crab', 24, 400, 'b', 357)])];
+  assert.equal(chooseFarmTarget(list, { maxHoursPerItem: 24 }).choice.monsterId, 'cgoo');
+  const d = chooseFarmTarget(list, { maxHoursPerItem: 24, pin: 'crab' });
+  assert.equal(d.choice.monsterId, 'crab');
+  assert.match(d.choice.reason, /festes Ziel/);
+  assert.equal(chooseFarmTarget(list, { maxHoursPerItem: 24, pin: 'nichtda' }).choice.monsterId, 'cgoo');
+});

@@ -52,6 +52,9 @@ export function isBoss(m?: Bestiary): boolean {
   return !!(d.special || d.cooperative || d.stationary) || (Number(m?.hp ?? d.hp) || 0) > 200_000;
 }
 
+/** Zwischenschritte, die ein zufaelliges Teil liefern (Kisten und Edelsteine zum Eintauschen). */
+const RANDOM_EXCHANGE = /(^|_)(weaponbox|armorbox|jewellerybox|gem[0-3]|gemfragment)$/;
+
 export function createRouter(input: RouterInput): (item: string, qty?: number) => Route {
   const ceiling = input.killsCeiling ?? Infinity;
   const parallel = input.parallel ?? 3;
@@ -83,6 +86,11 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
       const m = input.bestiary.get(d.monsterId!);
       const kph = m && !isBoss(m) ? killsPerHour(d.monsterId!, d.sourceType === "zone" ? d.mapId : undefined) : 0;
       const perKill = Math.min(1, d.rate * (input.luck / 100) * input.rollers); // jeder Kaempfer wuerfelt selbst
+      // Zufalls-Tauschwege (Edelstein oder Kiste wird gegen ein zufaelliges Teil getauscht) sind keine verlaessliche Quelle fuer ein bestimmtes Teil.
+      if ((d.acquisitionPath || []).slice(0, -1).some((step) => RANDOM_EXCHANGE.test(String(step)))) {
+        if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId} (nur ueber Zufallstausch ${(d.acquisitionPath || []).join(" > ")})` };
+        continue;
+      }
       if (kph <= 0) {
         const why = !m ? "ohne Eintrag im Katalog" : isBoss(m) ? "Boss/Sondermonster" : "ohne aktiven Spawn (Instanz/Event)";
         if (!excluded || d.rate > excluded.rate) excluded = { rate: d.rate, text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""} (${why}): 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills` };

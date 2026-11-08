@@ -79,7 +79,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       if (!farm.enabled || farm.dryRun) { rmSync(holdFile, { force: true }); return; }
       const base = `http://127.0.0.1:${port}`;
       const needs = await computeNeeds();
-      const decision = chooseFarmTarget(needs.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+      const decision = chooseFarmTarget(needs.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
       if (!decision.choice) { rmSync(holdFile, { force: true }); return; }
       // Ziel nicht ohne Not wechseln: ein Ziel, das eben gewaehlt wurde und noch zulaessig ist, behaelt der Treiber mindestens 90 Minuten.
       // Hintergrund: die Zeitgrenze haengt am Marktwert und schwankt, dadurch fiel ein Ziel zeitweise heraus und das Farmen sprang zwischen Monstern.
@@ -287,7 +287,7 @@ export function createGearService(root: string, data: string, port = 3010) {
           if (!needsCache || Date.now() - needsCache.at > 60_000) needsCache = { at: Date.now(), value: await computeNeeds() };
           const farm = load().farm;
           const value = needsCache.value as { shopping: Parameters<typeof chooseFarmTarget>[0]; rows: Parameters<typeof planEquips>[0] };
-          const decision = chooseFarmTarget(value.shopping, { maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+          const decision = chooseFarmTarget(value.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
           const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
           const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
           const order = ranked(value.rows as any[], live, dec);

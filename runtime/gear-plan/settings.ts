@@ -60,6 +60,7 @@ export function normalizeSettings(raw: unknown): GearSettings {
   if (f && typeof f === "object") {
     for (const key of ["enabled", "dryRun", "allowRisky", "allowBuy", "autoEquip", "autoMerchant"] as const) if (typeof f[key] === "boolean") base.farm[key] = f[key]!;
     if (Number.isFinite(Number(f.maxHoursPerItem)) && Number(f.maxHoursPerItem) > 0) base.farm.maxHoursPerItem = Number(f.maxHoursPerItem);
+    if (typeof f.pin === "string") { const pin = f.pin.trim(); if (pin) base.farm.pin = pin; else delete base.farm.pin; }
     if (Array.isArray(f.characters)) base.farm.characters = f.characters.filter((c): c is string => typeof c === "string");
   }
   return base;
