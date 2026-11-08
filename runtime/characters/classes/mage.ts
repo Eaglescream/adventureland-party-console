@@ -3,7 +3,7 @@ export const role: Partial<Role> = {
   name: "mage",
   combat: true,
   beforeAttack: async function () {
-    return await sharedRoutine.energizeLowestMana(0.35);
+    return await sharedRoutine.energizeLowestMana(0.25);
   },
   usePotion: async function () {
     return await sharedRoutine.useRecoveryPotion({ hpBelow: 0.5, mpBelow: 0.2, priority: "hp" });

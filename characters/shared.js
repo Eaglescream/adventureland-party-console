@@ -14245,16 +14245,19 @@
 
   async function energizeLowestMana(reserveRatio) {
     if (character.ctype !== "mage" || character.max_mp <= 0) return false;
-    reserveRatio = reserveRatio == null ? 0.35 : reserveRatio;
+    reserveRatio = reserveRatio == null ? 0.25 : reserveRatio;
     var reserve = Math.ceil(character.max_mp * reserveRatio);
     var available = Math.floor(character.mp - reserve);
     if (available <= 0 || is_on_cooldown("energize") || !can_use("energize")) return false;
     var partyNames = currentPartyList();
+    // Mana-Verbraucher (Rogue mit Fan of Knives, Ranger mit Mehrfachschuss) bekommen Vorrang und werden hoeher aufgefuellt.
+    var heavy = function (member) { return member.ctype === "rogue" || member.ctype === "ranger"; };
     var candidates = (character.cave ? cavePartyMembers() : partyPositions).filter(function (member) {
       return member && sameEventTeamMember(member) && member.name !== character.name && partyNames.indexOf(member.name) >= 0 &&
         !member.rip && member.map === character.map && member.max_mp > 0 && member.mp < member.max_mp;
     }).sort(function (a, b) {
-      return a.mp / a.max_mp - b.mp / b.max_mp || a.mp - b.mp || a.name.localeCompare(b.name);
+      var ra = a.mp / a.max_mp - (heavy(a) ? 0.15 : 0), rb = b.mp / b.max_mp - (heavy(b) ? 0.15 : 0);
+      return ra - rb || a.mp - b.mp || a.name.localeCompare(b.name);
     });
     for (var i = 0; i < candidates.length; i += 1) {
       var status = candidates[i];
@@ -14262,11 +14265,11 @@
       if (!target || !is_in_range(target, "energize")) continue;
       var missing = Math.max(0, Math.floor(status.max_mp - status.mp));
       var allComfortable = candidates.every(function (member) {
-        return member.mp / member.max_mp >= 0.6;
+        return member.mp / member.max_mp >= (heavy(member) ? 0.85 : 0.6);
       });
-      // Above 60%, Energize is primarily an attack-frequency proc. Otherwise
-      // replenish gradually so the mage can distribute mana every cooldown.
-      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * 0.2));
+      // Ueber der Wohlfuehlgrenze ist Energize vor allem ein Angriffsgeschwindigkeits-Proc. Sonst wird nachgefuellt:
+      // Verbraucher mit der Haelfte des Fehlenden je Wurf, alle anderen mit einem Fuenftel.
+      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * (heavy(status) ? 0.5 : 0.2)));
       var amount = Math.min(available, requested);
       if (amount <= 0) continue;
       await use_skill("energize", target, amount);
