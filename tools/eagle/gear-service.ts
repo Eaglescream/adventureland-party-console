@@ -151,7 +151,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       const merchant = state.merchantCharacter as string | undefined;
       if (!merchant) return;
       // Regeln und Kaufauftraege aendern nur Einstellungen und duerfen immer gesetzt werden. Koerperliche Schritte (holen, uebergeben, Scroll) nur bei freiem Haendler und ohne Reise.
-      const busy = (state.merchantQueue || []).length > 3 || !!state.merchantCurrent || (() => { const cv = state.activeConvoy; return !!cv && !(cv.epoch && Date.now() - cv.epoch > 20 * 60_000); })();
+      const busy = (state.merchantQueue || []).length > 8 || (() => { const cv = state.activeConvoy; return !!cv && !(cv.epoch && Date.now() - cv.epoch > 20 * 60_000); })();
       const now = Date.now();
       const headers = { "Content-Type": "application/json", Origin: base };
       let sent = 0, sentPhysical = 0;
