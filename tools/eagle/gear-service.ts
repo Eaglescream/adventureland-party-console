@@ -3,6 +3,7 @@
 // Aendert nichts an Charakteren; der Farm-Treiber folgt in einer spaeteren Phase.
 import { planMerchant, stepCommand } from "../../runtime/gear-plan/merchant.ts";
 import { addCrowdSample, alternatives, averagePlayers, crowdLevel, crowdedLongEnough, observeCrowd, pickAlternative, type CrowdSample } from "../../runtime/gear-plan/crowd.ts";
+import { decideJobs, inFlight, type JobBook } from "../../runtime/gear-plan/jobs.ts";
 import { rankRows } from "../../runtime/gear-plan/rank.ts";
 import { gainOfRow, loadNative } from "./gear-power.ts";
 import { planEquips, safeToEquip } from "../../runtime/gear-plan/equip.ts";
@@ -116,8 +117,9 @@ export function createGearService(root: string, data: string, port = 3010) {
   setInterval(() => void drive(), 300_000).unref();
   // Auto-Equip: Teile, die schon im Inventar des Charakters liegen, werden angelegt (nur bei enabled, nicht dryRun, autoEquip).
   const equipTried = new Map<string, number>();
+  const jobsFile = path.join(data, "gear-jobs.json");
+  const readJobs = (): JobBook => { try { return JSON.parse(readFileSync(jobsFile, "utf8")) as JobBook; } catch { return {}; } };
   // Uebergaben des Haendlers legen das Teil selbst an; Auto-Equip wartet darauf, damit sich beide nicht in die Quere kommen.
-  const recentGive = new Map<string, number>();
   async function equipDrive() {
     try {
       const farm = load().farm;
@@ -130,7 +132,8 @@ export function createGearService(root: string, data: string, port = 3010) {
         if (act.kind !== "equip" || !safeToEquip(state, act.character)) continue;
         const key = `${act.character}|${act.slot}|${act.item}|${act.level}`;
         if (now - (equipTried.get(key) || 0) < 90_000) continue;
-        if (now - (recentGive.get(`${act.character}|${act.item}`) || 0) < 3 * 60_000) continue;
+        // Eine laufende Uebergabe des Haendlers legt das Teil selbst an: Auto-Equip wartet auf sie.
+        if (inFlight(readJobs(), "give", act.character, act.item, now)) continue;
         const held = (state.characters?.[act.character]?.items || []).map((e: any) => e?.item).find((it: any) => it && it.name === act.item && (it.level ?? 0) === act.level && !it.l);
         if (!held) continue;
         equipTried.set(key, now);
@@ -141,7 +144,6 @@ export function createGearService(root: string, data: string, port = 3010) {
   }
   setInterval(() => void equipDrive(), 45_000).unref();
   // Haendler-Routine: verteilen, upgraden, compounden. Nur mit Farm-Schalter an UND autoMerchant; je Schritt hoechstens alle 30 Minuten.
-  const merchantTried = new Map<string, number>();
   async function merchantDrive() {
     try {
       const farm = load().farm;
@@ -159,34 +161,41 @@ export function createGearService(root: string, data: string, port = 3010) {
       // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
-      for (const step of planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)) {
-        const body = stepCommand(step);
-        // Einstellungsschritte (Regeln, Kaeufe, Markierungen) und koerperliche Schritte (Scroll, Abholen, Uebergeben) haben getrennte Grenzen, damit die vielen Einstellungen die Auslieferung nicht aushungern.
+      const steps = planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)
+        .map((step) => ({ step, body: stepCommand(step) }))
+        .filter((x): x is { step: typeof x.step; body: NonNullable<typeof x.body> } => !!x.body);
+      // Auftragsbuch: ein Schritt laeuft, bis er verschwindet (Fortschritt); erst nach 15 Minuten wird wiederholt, dann gemeldet.
+      const book0 = readJobs();
+      const keyOf = (x: { step: any; body: any }) => JSON.stringify(x.body);
+      const metaOf = (x: { step: any }) => ({ kind: x.step.kind as string, target: x.step.target as string, ...("item" in x.step && x.step.item ? { item: x.step.item.name as string } : {}) });
+      const decision = decideJobs(book0, steps.map((x) => ({ key: keyOf(x), meta: metaOf(x) })), now);
+      const book = decision.book;
+      for (const st of decision.stuck) note("stuck", { key: st.key.slice(0, 200), reason: st.reason });
+      const allowed = new Set(decision.send);
+      for (const x of steps) {
+        const { step, body } = x;
+        const key = keyOf(x);
+        if (!allowed.has(key)) continue;
         const physical = ["stat", "give", "withdraw", "equip"].includes(step.kind);
-        if (!body || (physical ? sentPhysical >= 4 : sent >= 12)) continue;
-        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) continue;
-        // Bereits vorgemerkte Abholungen nicht doppelt senden.
-        if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) continue;
-        const key = JSON.stringify(body);
-        if (now - (merchantTried.get(key) || 0) < 3 * 60_000) continue;
+        const skip = (): void => { if (book0[key]) book[key] = book0[key]!; else delete book[key]; };
+        if (physical ? sentPhysical >= 6 : sent >= 20) { skip(); continue; }
+        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect"].includes(step.kind)) { skip(); continue; }
+        if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) { skip(); continue; }
         let times = 1;
         if (step.kind === "buy") {
           const price = Number((gameItems()[step.item.name] as { g?: number } | undefined)?.g) || 0;
-          const pending = ((state.purchases?.[merchant] || []) as any[]).filter((x) => x.name === step.item.name).length;
           times = price > 0 ? Math.min(step.count, Math.floor(budget / price)) : 0;
-          if (times < 1) continue;
+          if (times < 1) { skip(); continue; }
           budget -= times * price;
         }
-        merchantTried.set(key, now);
         let status = 0;
         for (let n = 0; n < times; n++) status = (await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify(body) })).status;
-        // Neue Auto-Upgrade-Regel: Menge gleich der Zahl der Bedarfe (der Standard waere unbegrenzt); danach bestimmt der Nutzer die Menge.
         if (step.kind === "upgradeRule" && status === 200 && step.quantity > 0)
           await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: step.character, type: "update-auto-upgrade-rule", ruleKey: `${step.item.name}@+0`, tiers: step.tiers, quantity: step.quantity }) });
-        if (step.kind === "give") recentGive.set(`${step.target}|${step.item.name}`, now);
         if (physical) sentPhysical += 1; else sent += 1;
         note("merchant", { step: step.kind, target: step.target, item: "item" in step ? step.item : step.kind === "rule" ? step.rule : undefined, times, why: step.why, http: status });
       }
+      writeJson(jobsFile, book);
     } catch (e) { note("error", { message: e instanceof Error ? e.message : String(e) }); }
   }
   setTimeout(() => void merchantDrive(), 60_000).unref();
@@ -278,7 +287,7 @@ export function createGearService(root: string, data: string, port = 3010) {
           const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
           const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
           const order = ranked(value.rows as any[], live, dec);
-          res.end(JSON.stringify({ ...value, farm, decision, equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec) }));
+          res.end(JSON.stringify({ ...value, farm, decision, jobs: Object.entries(readJobs()).map(([k, e]) => ({ step: e.meta?.kind, target: e.meta?.target, item: e.meta?.item, tries: e.tries, ageMin: Math.round((Date.now() - e.first) / 60000), stuck: e.stuck?.reason })).sort((a, b) => Number(!!b.stuck) - Number(!!a.stuck) || b.ageMin - a.ageMin), equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec) }));
         } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
         return true;
       }
