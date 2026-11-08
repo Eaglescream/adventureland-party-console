@@ -26,6 +26,16 @@ function loadG(root: string): AnyObj {
 export interface Party { chars: CharacterView[]; stock: StockItem[]; fighters: CharacterView[]; luck: number; parallel: number }
 
 /** Charaktere aus dem Dashboard-Zustand. Kaempfer sind nur die aktuell laufenden Charaktere (alte Abbilder liefern nur Bestand). */
+/** Namen der aktuell online befindlichen Charaktere (leer/unbekannt: null = kein Filter). */
+export function onlineNames(state: AnyObj): Set<string> | null {
+  const names = ((state.roster || []) as AnyObj[]).filter((r) => r?.online).map((r) => String(r.name));
+  return names.length ? new Set(names) : null;
+}
+/** Der Gearplan gilt nur fuer die Charaktere, die gerade wirklich mitspielen. */
+export function activeAssignments<T extends { character: string }>(assignments: T[], state: AnyObj): T[] {
+  const online = onlineNames(state);
+  return online ? assignments.filter((a) => online.has(a.character)) : assignments;
+}
 export function readParty(state: AnyObj, G: AnyObj): Party {
   const snaps: AnyObj = state.characterSnapshots || {};
   const live: AnyObj = state.characters || {};
@@ -48,7 +58,8 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
   for (const [pack, list] of Object.entries((state.bank?.packs || {}) as AnyObj))
     for (const entry of (list || []) as AnyObj[]) { const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: `Bank ${pack}` }); }
   luckList.sort((a, b) => a - b);
-  const fighters = chars.filter((c) => c.ctype !== "merchant" && live[c.name]);
+  const online = onlineNames(state);
+  const fighters = chars.filter((c) => c.ctype !== "merchant" && live[c.name] && (!online || online.has(c.name)));
   // Gleichzeitig getroffene Ziele je Kaempfer aus den Faehigkeiten, die er schon hat (Level, bei Rogue zusaetzlich Knife Belt).
   const skills: AnyObj = G.skills || {};
   const worn = (c: CharacterView, name: string) => Object.values(c.slots).some((s) => s?.name === name);
@@ -115,7 +126,7 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const attrs = ["str", "dex", "int"].filter((a) => Number(def[a]) > 0);
     return !main || !attrs.length || attrs.includes(main);
   };
-  const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: opts.assignments, stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
+  const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: activeAssignments(opts.assignments, state), stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
     levelCost: (item, from, to, owned) => {
       // Hochrechnung ist in Stunden linear im Preis des Grundteils: mit Grundpreis 0 bleibt nur der Anteil der Schriftrollen.
       const r = levelCost(levelTables, item, from, to, 0, gold.value, owned);
