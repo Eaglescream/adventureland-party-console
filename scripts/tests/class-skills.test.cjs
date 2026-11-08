@@ -203,3 +203,14 @@ test('composition selects a usable priest deterministically, otherwise permits l
  members[3].status.hp=100;assert.equal(healingAnchor(members,10000,'P2').name,'P2');
  assert.equal(healingAnchor(members,20000),undefined);
 });
+
+test('Rogue spart Mana: kein Quick Stab/Mental Burst, wenn der normale Treffer toetet, kein Quick Stab bei mehreren Zielen fuer Fan of Knives',()=>{
+ const r=fixture('rogue');const weak=r.add('weak',{hp:1});
+ assert.equal(damageChoices(r.w,weak).length,0);
+ const r2=fixture('rogue');const big=r2.add('big',{hp:1e7});
+ const solo=damageChoices(r2.w,big).map(d=>d.skill);
+ r2.add('big2',{hp:1e7});
+ const duo=damageChoices(r2.w,big).map(d=>d.skill);
+ assert.equal(duo.includes('quickstab')||duo.includes('quickpunch'),false);
+ assert.ok(solo.length>=duo.length);
+});

@@ -1,4 +1,4 @@
-import { blocked, cost, unrestrictedCleave } from './eligibility.ts';
+import { blocked, cost, unlocked, unrestrictedCleave } from './eligibility.ts';
 import { damage, usefulDamage, purifiable } from './damage.ts';
 import { decision, type Combatant, type SkillDecision, type SkillId, type SkillWorld } from './types.ts';
 
@@ -53,7 +53,14 @@ export function damageChoices(w: SkillWorld, target: Combatant): SkillDecision[]
     ranger: ['huntersmark', 'supershot'], rogue: ['mentalburst', 'quickstab', 'quickpunch'],
     paladin: ['purify', 'shield_slam', 'smash'],
   };
-  const choices = (classes[w.actor.ctype] || []).filter(id => independentUseful(w, id, target))
+  // Teure Zusatzangriffe des Rogue (Quick Stab 320 MP, Mental Burst) lohnen sich nicht, wenn der normale Treffer das Ziel schon toetet,
+  // und Quick Stab/Punch verbrauchen das Mana, das Fan of Knives bei mehreren Zielen viel besser nutzt.
+  const rogue = w.actor.ctype === 'rogue' && w.context.mode !== 'event';
+  const plainKills = rogue && damage(w, 'attack', target, true) >= target.hp - w.incoming(target);
+  const fanNear = rogue && unlocked(w, 'fanofknives') &&
+    w.context.monsters.filter(t => !t.dead && !t.rip && t.hp > 0 && w.range(t, 'fanofknives')).length >= 2;
+  const skipRogue = (id: SkillId) => rogue && (plainKills || (fanNear && (id === 'quickstab' || id === 'quickpunch')));
+  const choices = (classes[w.actor.ctype] || []).filter(id => !skipRogue(id)).filter(id => independentUseful(w, id, target))
     .map(id => decision(id, [target])).filter(d => !blocked(w, d));
   const score = (d: SkillDecision) => {
     if (d.skill === 'mentalburst' && damage(w, d.skill, target, true) >= target.hp) return Infinity;
