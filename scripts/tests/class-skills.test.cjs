@@ -215,7 +215,7 @@ test('Rogue spart Mana: kein Quick Stab/Mental Burst, wenn der normale Treffer t
  assert.ok(solo.length>=duo.length);
 });
 
-test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach dem Wurf 40 % des Pools bleiben',async()=>{
+test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach dem Wurf 25 % des Pools bleiben',async()=>{
  const run=async(mp)=>{
   const r=fixture('rogue');r.actor.mp=mp;r.actor.max_mp=1000;r.actor.s={invis:{}};const a=r.add('a'),b=r.add('b');
   r.w.skills.fanofknives.multi=true;
@@ -224,7 +224,7 @@ test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach 
   const second=e.attack(a);if(second)await second;e.stop();return r.calls.filter(d=>d.skill==='fanofknives').length===2;
  };
  assert.equal(await run(900),true);
- assert.equal(await run(300),false);
+ assert.equal(await run(420),false);
 });
 
 test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden aber nicht',()=>{
