@@ -233,6 +233,15 @@ function consumeQuotas(state: State, attempt: ProductionAttempt): void {
     const current = rule(state,target.family,target.key);
     if (JSON.stringify(current) !== target.signature || !current || typeof current !== 'object') continue;
     current.quantity = Math.max(0, quantity(current) - 1);
+    // Aufgebrauchte Regel (Menge 0) verschwindet aus der Liste; der Gearplaner legt sie bei Bedarf neu an.
+    if (current.quantity === 0) {
+      const owner = String(state.merchantCharacter);
+      if (target.family === 'upgrade') delete state.autoUpgradeMarks[owner]?.[target.key];
+      else {
+        const list = state.autoCompounds[owner], index = list ? list.findIndex(value => value.name === target.key) : -1;
+        if (list && index >= 0) list.splice(index, 1);
+      }
+    }
   }
 }
 

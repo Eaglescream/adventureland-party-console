@@ -117,7 +117,7 @@ test('Auto-Upgrade-Regel folgt dem Getragenen: Ziel = getragene Stufe + 1, Menge
 test('Mehrere Bedarfe fuer dasselbe Laden-Teil: die Regel nimmt die niedrigste Zielstufe',()=>{
  const base={status:'farm',item:'coat',level:9,route:{kind:'npc',hours:0},steps:{kind:'upgrade',copies:3,scrollHours:0,feasible:true}};
  const a={...base,character:'R',slot:'chest',worn:{name:'wattire',level:6}},b2={...base,character:'H',slot:'chest',worn:{name:'coat',level:7}};
- const s=planMerchant([a,b2],st({purchases:{M:[{name:'coat'}]},autoUpgradeMarks:{M:{'coat@+0':{tiers:5,quantity:2}}}}));
+ const s=planMerchant([a,b2],st({purchases:{M:[{name:'coat'}]},autoUpgradeMarks:{M:{'coat@+0':{tiers:9,quantity:2}}}}));
  assert.equal(s[0].tiers,5);
 });
 
