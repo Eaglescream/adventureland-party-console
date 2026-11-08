@@ -61,12 +61,14 @@ function sameBoundary(areaId: string, boundary: number[]): boolean {
   } catch { return false; }
 }
 
-export const LEAVE_AFTER_MS = 10 * 60_000;
-export const MIN_SAMPLES = 15;
-/** Gebiet war in den letzten 10 Minuten durchgehend voll (mindestens 15 Proben, jede mit 3+ Fremden). */
+export const LEAVE_AFTER_MS = 8 * 60_000;
+export const MIN_SAMPLES = 12;
+/** Anteil der Proben mit 3+ Fremden: die Zahl schwankt zwischen 2 und 4, "jede Probe" wurde nie erreicht. */
+export const CROWDED_SHARE = 0.75;
+/** Gebiet war in den letzten 8 Minuten ueberwiegend voll (mindestens 12 Proben, davon 75 % mit 3+ Fremden). */
 export function crowdedLongEnough(history: CrowdSample[], areaId: string, now: number): boolean {
   const rows = history.filter((s) => s.areaId === areaId && now - s.at <= LEAVE_AFTER_MS);
-  return rows.length >= MIN_SAMPLES && rows.every((s) => s.players >= 3);
+  return rows.length >= MIN_SAMPLES && rows.filter((s) => s.players >= 3).length / rows.length >= CROWDED_SHARE;
 }
 /** Bester Ausweichplatz: nicht voll, nicht das aktuelle Gebiet; ruhig vor unbekannt. */
 export function pickAlternative(state: AnyObj, monsterId: string, history: CrowdSample[], now: number, currentAreaId: string): Alternative | null {

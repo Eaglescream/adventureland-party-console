@@ -25,11 +25,12 @@ test('Ausweichplaetze: ruhig vor unbekannt vor voll, nicht beobachtete Karten bl
  assert.deepEqual(alt.map(a=>[a.map,a.level]),[['old','quiet'],['cave','unknown'],['cave','crowded']]);
 });
 const {crowdedLongEnough,pickAlternative}=require('../../runtime/gear-plan/crowd.ts');
-test('Weggehen erst nach 10 Minuten durchgehend voll und genug Proben',()=>{
+test('Weggehen, wenn das Gebiet 8 Minuten ueberwiegend voll war (75 % der Proben) und genug Proben vorliegen',()=>{
  const now=1e7,mk=(n,every=30_000,players=3)=>Array.from({length:n},(_,i)=>({at:now-i*every,areaId:'A',map:'m',players,monsters:1}));
  assert.equal(crowdedLongEnough(mk(20),'A',now),true);
- assert.equal(crowdedLongEnough(mk(10),'A',now),false);
- const mixed=mk(20);mixed[5].players=2;assert.equal(crowdedLongEnough(mixed,'A',now),false);
+ assert.equal(crowdedLongEnough(mk(10),'A',now),false);assert.equal(crowdedLongEnough(mk(20,30_000,2),'A',now),false);
+ const mixed=mk(20);mixed[5].players=2;mixed[9].players=0;assert.equal(crowdedLongEnough(mixed,'A',now),true);
+ const calm=mk(20);for(let i=0;i<10;i++)calm[i].players=1;assert.equal(crowdedLongEnough(calm,'A',now),false);
  assert.equal(crowdedLongEnough(mk(20),'B',now),false);
 });
 test('Ausweichplatz: nie das aktuelle Gebiet, nie ein volles',()=>{
