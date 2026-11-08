@@ -109,7 +109,11 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
   const fitsSlot = (item: string, slot: string, ctype: string): boolean => {
     const def = G.items?.[item];
     if (!def || !SLOT_TYPE[slot] || def.type !== SLOT_TYPE[slot]) return false;
-    return !Array.isArray(def.class) || def.class.includes(ctype);
+    if (Array.isArray(def.class) && !def.class.includes(ctype)) return false;
+    // Ein Uebergangsteil mit einem fremden Hauptattribut (Dex-Ohrring fuer einen Int-Heiler) hilft nicht und blockiert nur den Slot.
+    const main = ({ warrior: "str", paladin: "str", rogue: "dex", ranger: "dex", mage: "int", priest: "int" } as Record<string, string>)[ctype];
+    const attrs = ["str", "dex", "int"].filter((a) => Number(def[a]) > 0);
+    return !main || !attrs.length || attrs.includes(main);
   };
   const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: opts.assignments, stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
     levelCost: (item, from, to, owned) => {
