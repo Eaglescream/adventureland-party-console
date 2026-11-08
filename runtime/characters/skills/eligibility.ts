@@ -64,7 +64,7 @@ function hostileAllowed(w: SkillWorld, d: SkillDecision, target: SkillDecision['
   return w.allowed(target, d.skill) && (!target.immune || !!w.skills[d.skill]?.pierces_immunity);
 }
 function safePull(w: SkillWorld, d: SkillDecision): boolean {
-  if (w.context.mode !== 'scatter' || !w.skills[d.skill]?.hostile) return true;
+  if (w.context.mode === 'event' || w.context.mode === 'blocked' || !w.skills[d.skill]?.hostile) return true;
   const pulled = new Set(d.targets.filter(t => !t.target).map(t => t.id));
   if (!pulled.size) return true;
   const context = { ...w.context, monsters: w.context.monsters.map(m => pulled.has(m.id) ? { ...m, target: w.actor.name } : m) };

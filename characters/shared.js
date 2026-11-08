@@ -14783,6 +14783,17 @@
       record.selection===confirmation.selection && record.target===confirmation.target && record.confirmation===confirmation.id &&
       record.at>=confirmation.startedAt && now-record.at<=1000 && record.at<=now+500;}));
   }
+  // Fan of Knives darf beim Gruppenfarmen zusaetzliche, noch unbeteiligte Monster derselben Art treffen (Pull), solange das Gruppenziel
+  // bereits bekaempft wird. Ob der Pull sicher ist, rechnet die Skill-Sicherung (safePull) mit Priest-Heilung nach.
+  function fanPullAllowed(target) {
+    if (!groupedFarming() || !groupedFresh() || !groupedCombat || groupedCombat.protocol !== 4 || !groupedCombat.committed) return false;
+    var main = groupedCombat.target;
+    if (!main || main.state !== "engaged" || main.id === target.id) return false;
+    if (main.map !== character.map || main.in !== character.in || main.server !== reunionRealm()) return false;
+    if (target.mtype !== main.mtype || target.target) return false;
+    return !(root.partyQueueClient && root.partyQueueClient.formation && root.partyQueueClient.formation.blocks());
+  }
+
   function groupedAttackAllowed(target) {
     if (!consoleDrainAllows(target)) return false;
     if (typeof consoleDraining === "function" && consoleDraining() && consoleDrainTargetValid(target)) return true;
@@ -18144,6 +18155,7 @@
       if (typeof frankyCombatActive === "function" && frankyCombatActive()) return frankyTargetAllowed(target);
       if (target.target && !isAttackingPartyMember(target)) return false;
       if (groupedAttackAllowed(target)) return true;
+      if (skill === "fanofknives" && fanPullAllowed(target)) return true;
       return groupedFarming() && groupedFresh() && groupedCombat.committed &&
         isAttackingPartyMember(target) && (!travelCombatActive() || huntTravelDefense());
     },

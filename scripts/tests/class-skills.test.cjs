@@ -242,3 +242,10 @@ test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden ab
  withHeal.ts.forEach(t=>t.attack=2000);
  assert.equal(fan(withHeal),'unsafe combined pull');
 });
+
+test('Pull-Sicherung gilt auch im Gruppenmodus: viele starke neue Ziele ohne Heilung werden geblockt',()=>{
+ const r=fixture('rogue');r.actor.hp=3847;r.actor.max_hp=3847;r.actor.armor=164;r.actor.resistance=83;r.w.context.mode='grouped';
+ const ts=[0,1,2,3,4].map(i=>r.add('p'+i,{x:40+i*10,y:0,hp:6400,max_hp:6400,attack:900,frequency:1,damage_type:'magical',resistance:160}));
+ assert.equal(blocked(r.w,decision('fanofknives',ts.slice(0,1))),null);
+ assert.equal(blocked(r.w,decision('fanofknives',ts)),'unsafe combined pull');
+});
