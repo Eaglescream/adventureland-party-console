@@ -69,7 +69,10 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
     const hp = Number(m.hp ?? (m.definition as { hp?: number } | undefined)?.hp) || 1;
     const respawn = Number((m.definition as { respawn?: number } | undefined)?.respawn) || 5;
     // Schaden begrenzt (mehrere Ziele gleichzeitig), Respawn begrenzt (nie die volle Rate erreichbar).
-    return Math.min(ceiling, (3600 / (hp / input.dps + 1.2)) * Math.min(count, parallel), ((count * 3600) / respawn) * efficiency);
+    // Die Konsole verteilt die Gruppe nur auf Monster, die ein einzelner Kaempfer in einem Zug toetet (scatter); alle anderen werden gemeinsam
+    // bekaempft, also nur ein Ziel auf einmal mit dem vollen Gruppenschaden. Naeherung: ein Drittel des Gruppenschadens je Kaempfer.
+    const spread = hp <= input.dps / Math.max(1, parallel) ? Math.min(count, parallel) : 1;
+    return Math.min(ceiling, (3600 / (hp / input.dps + 1.2)) * spread, ((count * 3600) / respawn) * efficiency);
   }
 
   function bestDrop(item: string, qty: number): Route {

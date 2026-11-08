@@ -84,13 +84,14 @@ test('Router: Markt schlaegt langsamen Drop, Saisonhinweis wird angehaengt', () 
   assert.equal(r.hours, 75);
   assert.ok(r.notes.includes('Saisonteil'));
 });
-test('Router: mehr gleichzeitige Ziele machen schnelle Monster schneller', () => {
-  const mk = (parallel) => createRouter({
+test('Router: mehr gleichzeitige Ziele machen schwache Monster schneller, starke bleiben bei einem Ziel', () => {
+  const mk = (parallel, hp = 100) => createRouter({
     drops: () => [{ monsterId: 'm', monsterName: 'M', rate: 0.001 }], parallel,
-    bestiary: new Map([['m', { id: 'm', hp: 4000, definition: { respawn: 1, hp: 4000 }, spawnRecords: [{ map: 'main', count: 8 }] }]]),
+    bestiary: new Map([['m', { id: 'm', hp, definition: { respawn: 1, hp }, spawnRecords: [{ map: 'main', count: 8 }] }]]),
     craft: {}, shopPrice: () => null, dps: 2000, luck: 100, rollers: 1, goldPerHour: 1e6,
   });
   assert.ok(mk(8)('x').hours < mk(1)('x').hours);
+  assert.equal(mk(8, 40000)('x').hours, mk(1, 40000)('x').hours);
 });
 
 test('Router: gemessene Rate ersetzt die Schaetzung und wird so benannt', () => {
