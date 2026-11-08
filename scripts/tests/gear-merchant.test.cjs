@@ -157,3 +157,10 @@ test('Stat-Scroll erst, wenn das Teil nicht mehr hochgestuft wird',()=>{
  assert.deepEqual(kinds(mk({autoUpgradeMarks:{M:{'helmet@+0':{tiers:6,quantity:1}}}})),['stat']);
  assert.deepEqual(kinds(mk({upgrades:{M:[{slot:4}]}})),[]);
 });
+
+test('Aufgebrauchte Regel (Menge 0) wird mit Menge >= 1 neu aufgeladen, sonst lehnt der Server das Update ab',()=>{
+ const r={character:'R',slot:'chest',status:'farm',item:'coat',level:9,worn:{name:'coat',level:5},route:{kind:'npc',hours:0},steps:{kind:'upgrade',copies:3,scrollHours:0,feasible:true}};
+ const s=planMerchant([r],st({purchases:{M:[{name:'coat'}]},autoUpgradeMarks:{M:{'coat@+0':{tiers:6,quantity:0}}}}));
+ assert.deepEqual(s.map(x=>x.kind),['upgradeRuleUpdate']);
+ assert.deepEqual(stepCommand(s[0]),{character:'M',type:'update-auto-upgrade-rule',ruleKey:'coat@+0',tiers:6,quantity:1});
+});

@@ -12,7 +12,7 @@ export type MerchantStep =
   | { kind: "rule"; character: string; target: string; rule: { name: string; floor: number; ceiling: number; offering: string; required: false }; why: string }
   | { kind: "upgradeMark"; character: string; target: string; item: { name: string; level: number }; slot: number; tiers: number; why: string }
   | { kind: "upgradeRule"; character: string; target: string; item: { name: string; level: number }; tiers: number; quantity: number; why: string }
-  | { kind: "upgradeRuleUpdate"; character: string; target: string; ruleKey: string; tiers: number; why: string }
+  | { kind: "upgradeRuleUpdate"; character: string; target: string; ruleKey: string; tiers: number; quantity?: number; why: string }
   | { kind: "buy"; character: string; target: string; item: { name: string }; count: number; why: string }
   | { kind: "collect"; character: string; target: string; item: { name: string; level: number }; why: string }
   | { kind: "stat"; character: string; target: string; slot: number; item: AnyObj; statType: string; why: string }
@@ -63,14 +63,16 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
       const tiers = Math.max(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
       const rule = (state.autoUpgradeMarks?.[merchant] || {})[key];
       const ruleTiers = Number(rule && typeof rule === "object" ? rule.tiers : rule);
+      // Menge 0 = aufgebraucht: der Server lehnt Aenderungen daran ab, solange keine Menge >= 1 mitgeschickt wird.
+      const ruleQty = rule && typeof rule === "object" && typeof rule.quantity === "number" ? rule.quantity : -1;
       const wanted = rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock).length;
       if (rule === undefined && !buyMarked.has(`r:${key}`)) {
         buyMarked.add(`r:${key}`);
         out.push({ kind: "upgradeRule", character: merchant, target: row.character, item: { name: row.item, level: 0 }, tiers, quantity: wanted, why: `${row.item}: Auto-Upgrade +0 -> +${tiers}, Menge ${wanted} (${row.character} ${row.slot}, getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
-      } else if (rule !== undefined && ruleTiers !== tiers && !buyMarked.has(`u:${key}`)) {
+      } else if (rule !== undefined && (ruleTiers !== tiers || ruleQty === 0) && !buyMarked.has(`u:${key}`)) {
         // Zielstufe folgt dem Getragenen; die Menge bleibt, wie du sie eingestellt hast.
         buyMarked.add(`u:${key}`);
-        out.push({ kind: "upgradeRuleUpdate", character: merchant, target: row.character, ruleKey: key, tiers, why: `${row.item}: Zielstufe der Regel +${ruleTiers} -> +${tiers} (getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
+        out.push({ kind: "upgradeRuleUpdate", character: merchant, target: row.character, ruleKey: key, tiers, ...(ruleQty === 0 ? { quantity: Math.max(1, wanted) } : {}), why: `${row.item}: Zielstufe der Regel +${ruleTiers} -> +${tiers} (getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
       }
       // Offering je Stufe, wo es sich lohnt (billige Teile bekommen keins).
       const offeringRules: AnyObj[] = state.upgradeOfferingRules || [];
@@ -183,7 +185,7 @@ export function stepCommand(step: MerchantStep): AnyObj | null {
     case "withdraw": return { character: step.character, type: "withdraw", item: step.item, pack: step.pack, slot: step.slot, ...(step.upgradeTiers ? { upgradeTiers: step.upgradeTiers } : {}) };
     case "give": return { character: step.character, type: "give", item: step.item, slot: step.slot, target: step.target, equipOnDelivery: true };
     case "upgradeMark": return { character: step.character, type: "upgrade-mark", slot: step.slot, item: step.item, tiers: step.tiers };
-    case "upgradeRuleUpdate": return { character: step.character, type: "update-auto-upgrade-rule", ruleKey: step.ruleKey, tiers: step.tiers };
+    case "upgradeRuleUpdate": return { character: step.character, type: "update-auto-upgrade-rule", ruleKey: step.ruleKey, tiers: step.tiers, ...(step.quantity ? { quantity: step.quantity } : {}) };
     case "upgradeRule": return { character: step.character, type: "auto-upgrade-mark", item: step.item, slot: -1, tiers: step.tiers };
     case "buy": return { character: step.character, type: "buy-copy", item: step.item };
     case "collect": return { character: step.character, type: "auto-item-mark", item: step.item, mode: "merchant", action: "set" }
