@@ -139,13 +139,15 @@ test('Kauf nur so viele Grundteile wie noetig, nicht mehr als die Regelmenge',()
  assert.equal(planMerchant([r],st({purchases:{M:[{name:'coat'},{name:'coat'}]},autoUpgradeMarks:{M:{'coat@+0':{tiers:5,quantity:2}}}})).filter(x=>x.kind==='buy').length,0);
 });
 
-test('Sichere Stufen werden in einem Zug mitgenommen, riskante nicht',()=>{
- const r={character:'R',slot:'chest',status:'farm',item:'coat',level:9,worn:{name:'coat',level:2},route:{kind:'npc',hours:0},steps:{kind:'upgrade',copies:3,scrollHours:0,feasible:true}};
- const chance={3:0.99,4:0.95,5:0.6,6:0.3};
+test('Bis +5 in einem Zug, darueber nur sichere Stufen mitnehmen, riskante nicht',()=>{
+ const r={character:'R',slot:'chest',status:'farm',item:'coat',level:9,worn:{name:'coat',level:6},route:{kind:'npc',hours:0},steps:{kind:'upgrade',copies:3,scrollHours:0,feasible:true}};
+ const chance={7:0.99,8:0.95,9:0.6};
  const decide=(item,l)=>({ok:true,offering:null,best:null,limit:null,reason:'',options:[{offering:null,chance:chance[l]??0.1,cost:1}]});
- const s=planMerchant([r],st({purchases:{M:[{name:'coat'}]}}),decide);
- assert.equal(s.find(x=>x.kind==='upgradeRule').tiers,5);
- assert.equal(planMerchant([r],st({purchases:{M:[{name:'coat'}]}})).find(x=>x.kind==='upgradeRule').tiers,3);
+ const tiers=(row,d)=>planMerchant([row],st({purchases:{M:[{name:'coat'}]}}),d).find(x=>x.kind==='upgradeRule').tiers;
+ assert.equal(tiers(r,decide),9);
+ assert.equal(tiers(r),7);
+ assert.equal(tiers({...r,worn:{name:'coat',level:0}}),5);
+ assert.equal(tiers({...r,worn:{name:'coat',level:3}}),5);
 });
 
 test('Stat-Scroll erst, wenn das Teil nicht mehr hochgestuft wird',()=>{

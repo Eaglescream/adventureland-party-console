@@ -25,6 +25,8 @@ const MAX_UPGRADE = 13;
 /** Hauptattribut je Klasse (Stat-Scroll vor der Auslieferung). */
 /** Ab dieser Chance (ohne Offering) gilt ein Schritt als sicher und wird ohne Zwischentausch mitgenommen. */
 export const SAFE_CHANCE = 0.9;
+/** Bis zu dieser Stufe werden Laden-Upgrades in einem Zug gemacht. */
+export const UPGRADE_BULK = 5;
 export const PRIMARY_STAT: Record<string, string> = { warrior: "str", paladin: "str", rogue: "dex", ranger: "dex", mage: "int", priest: "int" };
 
 function find(state: AnyObj, merchant: string, name: string, level: number, used: Set<string>): { where: "merchant"; slot: number } | { where: "bank"; pack: string; slot: number } | null {
@@ -57,7 +59,8 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
         const cap = Math.min(r.level, MAX_UPGRADE);
         let t = Math.max(1, Math.min(cap, r.worn && r.worn.name === r.item ? r.worn.level + 1 : 5));
         while (t < cap && safe(r.item, t)) t += 1;
-        return t;
+        // Upgrades bis +5 in einem Zug (Fehlschlaege sind dort billig), darueber Stufe fuer Stufe; Compounds laufen ueber den Compound-Pfad stufenweise.
+        return Math.max(t, Math.min(UPGRADE_BULK, cap));
       };
       // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die hoechste Zielstufe, sonst wuerde die Regel hin und her springen.
       const tiers = Math.max(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
