@@ -164,3 +164,10 @@ test('Aufgebrauchte Regel (Menge 0) wird mit Menge >= 1 neu aufgeladen, sonst le
  assert.deepEqual(s.map(x=>x.kind),['upgradeRuleUpdate']);
  assert.deepEqual(stepCommand(s[0]),{character:'M',type:'update-auto-upgrade-rule',ruleKey:'coat@+0',tiers:6,quantity:1});
 });
+
+test('Weit unter dem Getragenen liegendes Teil wird nicht zum Hochstufen markiert (stiehlt keine Kaufteile)',()=>{
+ const r=row('H','pants','upgrade','coat',9,'M',{want:9,worn:{name:'coat',level:7},steps:{kind:'upgrade',copies:1,scrollHours:0,feasible:true}});
+ const state=st({characters:{M:{items:[{slot:3,item:{name:'coat',level:0}}]}},upgrades:{M:[]}});
+ assert.equal(planMerchant([{...r,level:9,stock:{name:'coat',level:0,count:1,where:'M'}}],state).filter(x=>x.kind==='upgradeMark').length,0);
+ assert.equal(planMerchant([{...r,level:9,stock:{name:'coat',level:6,count:1,where:'M'}}],{...state,characters:{M:{items:[{slot:3,item:{name:'coat',level:6}}]}}}).filter(x=>x.kind==='upgradeMark').length,1);
+});

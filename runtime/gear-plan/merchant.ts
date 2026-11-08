@@ -131,6 +131,10 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
         if (verdict?.offering && !covered && at?.where === "bank" && tiers > 0)
           out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: level, ceiling: level + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${name} +${level} -> +${level + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe)` });
         // Reserveteil liegt schon im Beutel des Haendlers: direkt zum Upgrade markieren (ohne den Umweg ueber die Bank).
+        // Ein Teil, das weit unter dem Getragenen liegt (z. B. +0 gegen getragenes +7), wird nicht Stufe fuer Stufe bis dorthin hochgezogen:
+        // die Versuche verbrauchen die Kaufteile, die der Laden-Pfad (Auto-Upgrade-Regel) fuer andere Charaktere braucht.
+        const far = worn - level > 1;
+        if (far && at?.where === "merchant") continue;
         if (at?.where === "merchant" && tiers > 0) {
           const marked = ((state.upgrades?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot);
           used.add(`m:${at.slot}`);
