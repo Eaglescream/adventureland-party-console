@@ -7,6 +7,7 @@ import { computeNeeds, type CharacterView, type NeedsResult, type StockItem } fr
 import { goldPerHour } from "../../runtime/gear-plan/rates.ts";
 import { measuredKph, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { levelCost } from "../../runtime/gear-plan/levels.ts";
+import { createMarketBuyer, type Listing } from "../../runtime/gear-plan/market-buy.ts";
 import { decideStep, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
 import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-plan/sources.ts";
 import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
@@ -92,6 +93,12 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
   const bestiary = new Map<string, Bestiary>(((state.bestiaryCatalog || []) as Bestiary[]).map((e) => [e.id, e]));
   const gold = goldPerHour(opts.ledger, Date.now());
   const history: AnyObj = state.standPriceHistory || {};
+  // Echte Angebote der Haendlerstaende (alle Stufen), nicht nur das billigste je Teil.
+  let listings: Listing[] = [];
+  try {
+    const market = (await (await fetch(`${opts.base}/party-api/aldata/market`)).json()) as AnyObj;
+    listings = ((market.listings || []) as AnyObj[]).filter((l) => l?.item?.name && Number(l.price) > 0).map((l) => ({ item: String(l.item.name), level: Number(l.item.level) || 0, price: Number(l.price), quantity: Number(l.quantity) || 1, seller: l.seller ? `${l.seller} (${l.map} ${Math.round(l.x)},${Math.round(l.y)})` : undefined }));
+  } catch { /* Marktdaten nicht erreichbar: nur der billigste Eintrag aus dem Preisverlauf */ }
   const scrollPrice = (id: string): number | null => {
     const vendor = Number(G.items?.[id]?.g) > 0 && Object.values(G.npcs || {}).some((n: any) => Array.isArray(n?.items) && n.items.includes(id)) ? Number(G.items[id].g) : null;
     const market = Number(history[id]?.marketLow) > 0 ? Number(history[id].marketLow) : null;
@@ -136,13 +143,24 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const attrs = ["str", "dex", "int"].filter((a) => Number(def[a]) > 0);
     return !main || !attrs.length || attrs.includes(main);
   };
+  // Niedrigeres Angebot + Upgrade: Schriftrollen-Stunden plus die erwarteten Ersatz-Grundteile bei Fehlschlaegen.
+  const marketBuyer = createMarketBuyer(listings, gold.value, (item, from, to) => {
+    const r = levelCost(levelTables, item, from, to, 0, gold.value, true);
+    if (!r.feasible || !Number.isFinite(r.hours) || !Number.isFinite(r.copies)) return null;
+    const base = r.copies > 0 ? route(item, Math.ceil(r.copies)).hours : 0;
+    return Number.isFinite(base) ? r.hours + base : null;
+  });
   const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: activeAssignments(opts.assignments, state), stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
     levelCost: (item, from, to, owned) => {
       // Hochrechnung ist in Stunden linear im Preis des Grundteils: mit Grundpreis 0 bleibt nur der Anteil der Schriftrollen.
       const r = levelCost(levelTables, item, from, to, 0, gold.value, owned);
       return { copies: r.copies, scrollHours: r.hours, kind: r.kind, feasible: r.feasible };
     },
-    directBuy: (item, level) => { const h = history[item]; const price = Number(h?.marketLow); const got = Number(h?.marketLowLevel) || 0; return price > 0 && got >= level ? { hours: price / gold.value, gold: price, level: got } : null; },
+    directBuy: (item, level) => {
+      const real = marketBuyer(item, level);
+      if (real) return real;
+      const h = history[item]; const price = Number(h?.marketLow); const got = Number(h?.marketLowLevel) || 0; return price > 0 && got >= level ? { hours: price / gold.value, gold: price, level: got } : null;
+    },
     marketHours: (item) => { const h = Number(history[item]?.marketLow); return h > 0 ? h / gold.value : null; } });
   const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
   return { ...result, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };

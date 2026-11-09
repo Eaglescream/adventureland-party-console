@@ -56,7 +56,7 @@ export interface NeedsInput {
   marketHours?: (item: string) => number | null;
   /** Erwartete Kosten fuer Stufen: Grundteile (copies) und Schriftrollen in Stunden. owned = ein Teil der Startstufe ist schon da. */
   /** Stunden, um das Teil direkt auf der Zielstufe (oder hoeher) am Markt zu kaufen; null = kein passendes Angebot. */
-  directBuy?: (item: string, level: number) => { hours: number; gold: number; level: number } | null;
+  directBuy?: (item: string, level: number) => { hours: number; gold: number; level: number; upgradeTo?: number; seller?: string } | null;
   /** Passt das Teil in den Slot und darf die Klasse es tragen? Nur dafuer wird ein Uebergangsteil gesucht (ohne Waffen). */
   fitsSlot?: (item: string, slot: SlotKey, ctype: string) => boolean;
   levelCost?: (item: string, from: number, to: number, owned: boolean) => { copies: number; scrollHours: number; kind: string | null; feasible: boolean } | null;
@@ -166,7 +166,7 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
   for (const s of stock) if (s.count > 0 && s.level === 0 && !s.reserved) owned[s.name] = (owned[s.name] || 0) + s.count;
   // Rest beschaffen: je Bedarf die guenstigste Route unter den akzeptierten Teilen, danach je Item zusammenfassen.
   // Stufen kosten zusaetzlich Grundteile (Fehlversuche zerstoeren Teile) und Schriftrollen.
-  const groups = new Map<string, { qty: number; pieces: number; scrollHours: number; characters: Set<string>; maxLevel: number; rows: NeedRow[]; limit: number; direct?: { hours: number; gold: number; level: number } }>();
+  const groups = new Map<string, { qty: number; pieces: number; scrollHours: number; characters: Set<string>; maxLevel: number; rows: NeedRow[]; limit: number; direct?: { hours: number; gold: number; level: number; upgradeTo?: number; seller?: string }; directHours?: number; directGold?: number }>();
   const groupOf = (item: string, limit: number) => groups.get(item) || { qty: 0, pieces: 0, scrollHours: 0, characters: new Set<string>(), maxLevel: 0, rows: [], limit };
   for (const entry of needBase) {
     const accepted = [entry.wish, ...(entry.wish.any || [])];
@@ -186,10 +186,10 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     if (direct && direct.hours < input.route(pick.name, copies).hours + (cost?.feasible ? cost.scrollHours : 0)) {
       const key = `${pick.name}@kauf`;
       const g = groupOf(key, limit);
-      g.direct = direct; g.pieces += 1; g.qty += 1; g.characters.add(entry.row.character); g.maxLevel = Math.max(g.maxLevel, pick.level); g.rows.push(entry.row); g.limit = Math.min(g.limit, limit);
+      g.direct = g.direct ?? direct; g.directHours = (g.directHours ?? 0) + direct.hours; g.directGold = (g.directGold ?? 0) + direct.gold; g.pieces += 1; g.qty += 1; g.characters.add(entry.row.character); g.maxLevel = Math.max(g.maxLevel, pick.level); g.rows.push(entry.row); g.limit = Math.min(g.limit, limit);
       groups.set(key, g);
       entry.row.status = "farm";
-      entry.row.note = `Direktkauf am Markt: Stufe +${direct.level} ab ${Math.round(direct.gold).toLocaleString("de-DE")} Gold`;
+      entry.row.note = `Direktkauf am Markt: Stufe +${direct.level} ab ${Math.round(direct.gold).toLocaleString("de-DE")} Gold${direct.upgradeTo ? `, danach Upgrade auf +${direct.upgradeTo}` : ""}`;
       continue;
     }
     entry.row.status = route.kind === "none" || (pick.level > 0 && cost && !cost.feasible) ? "manual" : "farm";
@@ -213,8 +213,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
       // Keine Zeitgrenze: was rechnerisch lange dauert, dauert eben lange (Reihenfolge entscheidet die Farm-Auswahl).
       const status = "farm";
       for (const r of group.rows) r.status = status;
-      shopping.push({ item: key.replace("@kauf", ""), qty: group.qty, characters: [...group.characters], status, hours: group.direct.hours * group.qty, maxLevel: group.maxLevel, scrollHours: 0,
-        route: { kind: "market", hours: group.direct.hours * group.qty, gold: group.direct.gold * group.qty, text: `Markt: Stufe +${group.direct.level} ab ${Math.round(group.direct.gold).toLocaleString("de-DE")} Gold` } });
+      shopping.push({ item: key.replace("@kauf", ""), qty: group.qty, characters: [...group.characters], status, hours: group.directHours ?? group.direct.hours * group.qty, maxLevel: group.maxLevel, scrollHours: 0,
+        route: { kind: "market", hours: group.directHours ?? group.direct.hours * group.qty, gold: group.directGold ?? group.direct.gold * group.qty, text: `Markt: Stufe +${group.direct.level}${group.direct.seller ? " von " + group.direct.seller : ""} ab ${Math.round(group.direct.gold).toLocaleString("de-DE")} Gold${group.direct.upgradeTo ? `, danach Upgrade auf +${group.direct.upgradeTo}` : ""}` } });
       continue;
     }
     const item = key;
