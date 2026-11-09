@@ -108,3 +108,16 @@ test('readParty markiert Teile mit m, l oder b als reserviert', () => {
     characterSnapshots: {}, bank: { packs: { items0: [it({ m: 'R' }), it({})] } } };
   assert.deepEqual(readParty(state, { skills: {} }).stock.map((s) => !!s.reserved), [true, true, true, false, true, false]);
 });
+
+test('Kooperatives Monster mit niedrigem Angriff (Phoenix) ist eine Quelle, ein gefaehrliches (hoher Angriff) bleibt Boss', () => {
+  const m = (id, hp, attack, extra = {}) => ({ id, hp, definition: { hp, attack, respawn: 32, ...extra }, spawnRecords: [{ map: 'main', count: 1 }] });
+  const route = (monster) => createRouter({
+    drops: () => [{ monsterId: monster, rate: 0.12 }],
+    bestiary: new Map([['phoenix', m('phoenix', 160000, 125, { cooperative: true })], ['hardcoop', m('hardcoop', 160000, 900, { cooperative: true })], ['boss', m('boss', 160000, 125, { special: true })]]),
+    craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6,
+  })('earring', 10);
+  assert.equal(route('phoenix').kind, 'drop');
+  assert.equal(route('phoenix').targets[0].monsterId, 'phoenix');
+  assert.notEqual(route('hardcoop').kind, 'drop');
+  assert.notEqual(route('boss').kind, 'drop');
+});

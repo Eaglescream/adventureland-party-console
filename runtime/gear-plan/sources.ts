@@ -53,9 +53,13 @@ export interface RouterInput {
   respawnEfficiency?: number;
 }
 
+/** Hoechster Angriff, bis zu dem ein kooperatives Monster als normale Quelle gilt. */
+export const COOP_MAX_ATTACK = 300;
 export function isBoss(m?: Bestiary): boolean {
   const d = (m?.definition || {}) as Record<string, unknown>;
-  return !!(d.special || d.cooperative || d.stationary) || (Number(m?.hp ?? d.hp) || 0) > 200_000;
+  // Kooperative Monster (z. B. Phoenix, Angriff 125) sind nur dann Bosse, wenn sie hart zuschlagen: ein schwacher Koop-Gegner bleibt eine Quelle.
+  const hardCoop = !!d.cooperative && (Number(d.attack) || 0) > COOP_MAX_ATTACK;
+  return !!(d.special || hardCoop || d.stationary) || (Number(m?.hp ?? d.hp) || 0) > 200_000;
 }
 
 /** Zwischenschritte, die ein zufaelliges Teil liefern (Kisten und Edelsteine zum Eintauschen). */
