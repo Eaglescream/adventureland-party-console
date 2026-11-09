@@ -5,6 +5,7 @@ import type { InventoryEntry } from "../contracts/item.ts";
 import type { BankboiInventory, StorageReference } from "../inventory/bankboi-completion.ts";
 import { planCompoundStorage } from "./compound-storage.ts";
 import { compoundStorageLeftovers } from "../../compound-storage.ts";
+import { merchantHeldItems } from "./held-items.ts";
 import { craftProtection, availableCraftStock } from "./craft-reservations.ts";
 import { collectionPickups } from './collection-pickups.ts';
 import {
@@ -125,7 +126,7 @@ export function createImprovementScheduler(state: SchedulerState, ports: Schedul
     const receivesInputs = canReceiveCompoundInputs(status);
     if (receivesInputs) stageCompound(name, result.remaining, local, workers);
     return evaluateAutoCompounds(rules, carried).runnable || (receivesInputs && evaluateAutoCompounds(rules, local).runnable) || compoundStorageLeftovers(rules, carried,
-      local.concat(workers.flatMap(worker => worker.items || []))).length > 0;
+      local.concat(workers.flatMap(worker => worker.items || [])), merchantHeldItems(state)).length > 0;
   }
   function compound(name: string, status: Status | null | undefined): boolean {
     if (pendingProduction(state.production).length) return false;

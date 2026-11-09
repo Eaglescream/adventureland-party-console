@@ -8,12 +8,13 @@ interface StoragePorts {
   inventorySize(): number;
   visitBank(): Promise<void>;
   deposit(slot: number): Promise<void>;
+  held?(): { name: string; level?: number }[];
   log(message: string): void;
 }
 export async function storeCompoundLeftovers(ports: StoragePorts): Promise<void> {
   const leftovers = () => {
     const stock = ports.stock();
-    return compoundStorageLeftovers(ports.rules(), stock.slice(0, ports.inventorySize()), stock);
+    return compoundStorageLeftovers(ports.rules(), stock.slice(0, ports.inventorySize()), stock, ports.held?.() || []);
   };
   await ports.refresh();
   if (!leftovers().length) return;

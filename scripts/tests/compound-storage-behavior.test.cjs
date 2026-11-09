@@ -20,6 +20,30 @@ test('incomplete groups bank; complete same-tier groups and target outputs stay 
  assert.deepEqual(compoundStorageLeftovers([{...rules[0],quantity:0}],inventory,inventory),[]);
 });
 
+test('items held for delivery are not banked as compound leftovers',()=>{
+ const inventory=[item(0,1),item(1,0)];
+ assert.deepEqual(compoundStorageLeftovers(rules,inventory,inventory,[{name:'intearring',level:1}]),[inventory[1]]);
+ assert.equal(compoundStorageLeftovers(rules,inventory,inventory).length,2);
+});
+test('storage routine keeps held items and the checkpoint reports merchant marks as held',async()=>{
+ const f=storageFixture();f.ports.held=()=>[{name:'intearring',level:0}];
+ await storeCompoundLeftovers(f.ports);assert.equal(f.bank.length,0);assert.equal(f.logs.length,0);
+ const {createMerchantProgressRoutes}=require('../../runtime/coordinator/http/merchant-progress.ts');
+ const state={merchantCharacter:'M',merchantRules:{members:['M']},merchantCurrent:{id:'job',reason:'auto compound'},merchantQueue:[],
+  autoCompounds:{M:rules},autoItemMarks:{M:{'intearring@+1':'merchant','intearring@+0':'bank','x@+3':'merchant'}},statuses:{},gatheringModes:[],gatheringCooldowns:{},commands:{}};
+ let response;const res={json:value=>response=value,status(){return this;}};
+ createMerchantProgressRoutes(state,{}).checkpoint({body:{jobId:'job',protectionOnly:true}},res);
+ assert.deepEqual(response.compoundHeld,[{name:'intearring',level:1},{name:'x',level:3}]);
+ assert.deepEqual(response.compoundBlocked,[]);
+});
+test('scheduler queues no storage run for items a merchant mark holds (sonst Dauerschleife auto compound)',()=>{
+ const base={merchantCharacter:'M',autoCompounds:{M:rules},merchantAutomations:{},merchantQueue:[],statuses:{},bankSnapshot:{packs:{items0:[]}},bankbois:{},withdrawals:{},production:{attempts:{}}};
+ const run=marks=>{const queued=[],state={...base,autoItemMarks:{M:marks}};
+  const scheduler=createImprovementScheduler(state,{now:()=>1,nextCommand:()=>1,stamp:x=>x,persist(){},log(){},queue:(names,reason)=>queued.push(reason)});
+  return {result:scheduler.compound('M',{items:nativeInventory([item(0),item(1)])}),queued};};
+ assert.deepEqual(run({'intearring@+0':'bank'}),{result:true,queued:['auto compound']});
+ assert.deepEqual(run({'intearring@+0':'merchant'}),{result:false,queued:[]});
+});
 test('scheduler queues automatic storage without changing Auto bank and waits for a complete bank group',()=>{
  const state={merchantCharacter:'M',autoCompounds:{M:rules},autoItemMarks:{M:{'intearring@+1':'bank'}},
   merchantAutomations:{},merchantQueue:[],statuses:{},bankSnapshot:{packs:{items0:[]}},bankbois:{},withdrawals:{}};

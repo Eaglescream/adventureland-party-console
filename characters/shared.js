@@ -6572,6 +6572,7 @@
     });
     }
     command._compoundBlocked = result.compoundBlocked || [];
+    command._compoundHeld = result.compoundHeld || [];
     if (command.craftProtection.error) throw new Error(command.craftProtection.error);
   }
 
@@ -7488,6 +7489,7 @@
         },
         visitBank: async function () { await merchantOperationStage(command, "storing"); return merchantVisitBank(command, activity); },
         deposit: function (slot) { return bankStoreFully(slot); },
+        held: function () { return command._compoundHeld || []; },
         log: function (message) { activity.push({level: "info", message: message}); },
       });
 
@@ -9247,13 +9249,13 @@
         await withdrawMerchantCash(shortage, command);
       }
       for (var index = 0; index < needs.length; index += 1) {
-        var request = needs[index], seller = itemSeller(request.supply.item);
-        if (!seller) throw new Error("Could not find potion seller for " + request.supply.item);
+        var need = needs[index], seller = itemSeller(need.supply.item);
+        if (!seller) throw new Error("Could not find potion seller for " + need.supply.item);
         await smart_move(find_npc(seller));
-        await buyConfirmed(request.supply.item, request.quantity);
-        activity.push({ level: "success", message: "Restocked " + request.quantity + " × " +
-          (G.items[request.supply.item] && G.items[request.supply.item].name || request.supply.item) +
-          " to " + request.supply.max });
+        await buyConfirmed(need.supply.item, need.quantity);
+        activity.push({ level: "success", message: "Restocked " + need.quantity + " × " +
+          (G.items[need.supply.item] && G.items[need.supply.item].name || need.supply.item) +
+          " to " + need.supply.max });
       }
       await request("/merchant/complete", { method: "POST", body: {
         jobId: command.jobId, success: true,
