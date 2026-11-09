@@ -18,6 +18,7 @@ import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
 import { planMove } from "./gear-drive.ts";
 import { appendFileSync, rmSync } from "node:fs";
 import { chooseFarmTarget } from "../../runtime/gear-plan/farm.ts";
+import { observeDanger, dangerView, dangerousMonsters, type DangerDb } from "../../runtime/gear-plan/danger.ts";
 import { addWindow, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { addSample, type RateLedger } from "../../runtime/gear-plan/rates.ts";
 
@@ -71,7 +72,20 @@ export function createGearService(root: string, data: string, port = 3010) {
   // Nicht erreichbare Ziele: nach 3 Umzugsversuchen ohne Ankunft wird das Monster 6 Stunden gesperrt (Datei gear-farm-black.json).
   const blackFile = path.join(data, "gear-farm-black.json");
   const readBlack = (): Record<string, number> => { try { return JSON.parse(readFileSync(blackFile, "utf8")) as Record<string, number>; } catch { return {}; } };
-  const blockedNow = (): string[] => Object.entries(readBlack()).filter(([, until]) => until > Date.now()).map(([id]) => id);
+  // Erlittener Schaden je Monster: alle 10 s HP der Kaempfer abtasten (siehe danger.ts). Wo schon jemand gestorben ist, waehlt der Planer nicht mehr.
+  const dangerFile = path.join(data, "gear-danger.json");
+  const readDanger = (): DangerDb => { try { return JSON.parse(readFileSync(dangerFile, "utf8")) as DangerDb; } catch { return {}; } };
+  let dangerDb: DangerDb | null = null;
+  async function dangerSample() {
+    try {
+      const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, unknown>;
+      dangerDb = observeDanger(dangerDb ?? readDanger(), state, Date.now());
+      if (++dangerTicks % 6 === 0) writeJson(dangerFile, dangerDb);
+    } catch { /* Host noch nicht bereit */ }
+  }
+  let dangerTicks = 0;
+  setInterval(() => void dangerSample(), 10_000).unref();
+  const blockedNow = (): string[] => [...Object.entries(readBlack()).filter(([, until]) => until > Date.now()).map(([id]) => id), ...dangerousMonsters(dangerDb ?? readDanger())];
   const tries = new Map<string, number>();
   let lastSwitchAt = 0;
   const note = (evt: string, extra: Record<string, unknown> = {}) => { try { appendFileSync(farmLog, JSON.stringify({ t: new Date().toISOString(), evt, ...extra }) + "\n"); } catch { /* Protokoll ist optional */ } };
@@ -279,6 +293,11 @@ export function createGearService(root: string, data: string, port = 3010) {
   }
   return {
     async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+      if (pathname === "/eagle/gear-danger") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(dangerView(dangerDb ?? readDanger())));
+        return true;
+      }
       if (pathname === "/eagle/gear-crowd") {
         res.setHeader("Content-Type", "application/json");
         try { res.end(JSON.stringify(await crowdView())); } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
