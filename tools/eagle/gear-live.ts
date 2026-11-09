@@ -8,6 +8,8 @@ import { goldPerHour } from "../../runtime/gear-plan/rates.ts";
 import { measuredKph, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { levelCost } from "../../runtime/gear-plan/levels.ts";
 import { createMarketBuyer, type Listing } from "../../runtime/gear-plan/market-buy.ts";
+import { loadNative } from "./gear-power.ts";
+import { score } from "../../runtime/gear-plan/rank.ts";
 import { decideStep, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
 import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-plan/sources.ts";
 import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
@@ -150,11 +152,34 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const base = r.copies > 0 ? route(item, Math.ceil(r.copies)).hours : 0;
     return Number.isFinite(base) ? r.hours + base : null;
   });
+  // Spielformeln fuer Kampfwert-Vergleiche (Tausch nach Wert, naechste Stufe mit Mehrwert).
+  let native: ReturnType<typeof loadNative> | null = null;
+  try { const gameBase = path.join(opts.root, ".caracal/game_files"); native = loadNative(path.join(gameBase, readdirSync(gameBase).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a))[0]!)); } catch { native = null; }
+  const MAIN_STAT: Record<string, string> = { warrior: "str", paladin: "str", rogue: "dex", ranger: "dex", mage: "int", priest: "int" };
+  /** Kampfwert-Aenderung, wenn im Slot der Zeile `item` auf `level` steht (mit Stat-Scroll, wie es vor dem Anlegen passiert). null = nicht berechenbar. */
+  const valueGain = (row: { character: string; slot: string; ctype?: string; statType?: string }, item: string, level: number): number | null => {
+    const ch = (state.characters as AnyObj | undefined)?.[row.character];
+    if (!native || !ch?.slots) return null;
+    try {
+      const slots: AnyObj = {};
+      for (const [k, v] of Object.entries(ch.slots as AnyObj)) slots[k] = v && (v as AnyObj).item ? JSON.parse(JSON.stringify((v as AnyObj).item)) : null;
+      const ctype: string = ch.ctype || row.ctype || "", lvl = Number(ch.level) || 1, map = ch.map || "main";
+      const before = score(native.project(ctype, lvl, slots, map), ctype);
+      const def = G.items?.[item] || {};
+      const stat = row.statType || MAIN_STAT[ctype];
+      slots[row.slot] = { name: item, level, ...(Number(def.upgrade?.stat) > 0 || Number(def.compound?.stat) > 0 ? (stat ? { stat_type: stat } : {}) : {}) };
+      return score(native.project(ctype, lvl, slots, map), ctype) - before;
+    } catch { return null; }
+  };
   const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: activeAssignments(opts.assignments, state), stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
     levelCost: (item, from, to, owned) => {
       // Hochrechnung ist in Stunden linear im Preis des Grundteils: mit Grundpreis 0 bleibt nur der Anteil der Schriftrollen.
       const r = levelCost(levelTables, item, from, to, 0, gold.value, owned);
       return { copies: r.copies, scrollHours: r.hours, kind: r.kind, feasible: r.feasible };
+    },
+    usefulLevel: (row, item, from, wish) => {
+      for (let l = from; l <= wish; l++) { const g = valueGain(row, item, l); if (g != null && g > 0.05) return l; }
+      return wish;
     },
     directBuy: (item, level) => {
       const real = marketBuyer(item, level);
@@ -163,6 +188,12 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     },
     marketHours: (item) => { const h = Number(history[item]?.marketLow); return h > 0 ? h / gold.value : null; } });
   const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
+  // Tausch nach Wert: bringt das Bestandsteil mehr Kampfwert als das getragene (andere) Teil, wird es angelegt, auch unter dem Planziel und unter der getragenen Stufe.
+  for (const row of result.rows) {
+    if (!row.stock || !row.worn || row.stock.name === row.worn.name) continue;
+    const g = valueGain(row, row.stock.name, row.stock.level);
+    if (g != null) row.swapGain = g;
+  }
   return { ...result, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
 }
 

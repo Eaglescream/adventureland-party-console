@@ -55,6 +55,8 @@ export interface RouterInput {
 
 /** Hoechster Angriff, bis zu dem ein kooperatives Monster als normale Quelle gilt. */
 export const COOP_MAX_ATTACK = 300;
+/** Ein eigener Kaufauftrag (WTB) wartet auf Fremde: seine Stunden zaehlen mehrfach, damit eine machbare Craft-/Drop-Route vorgeht. */
+export const WTB_FACTOR = 20;
 export function isBoss(m?: Bestiary): boolean {
   const d = (m?.definition || {}) as Record<string, unknown>;
   // Kooperative Monster (z. B. Phoenix, Angriff 125) sind nur dann Bosse, wenn sie hart zuschlagen: ein schwacher Koop-Gegner bleibt eine Quelle.
@@ -147,7 +149,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     const offer = input.marketPrice?.(item);
     if (offer && offer.gold > 0) {
       const hours = (offer.gold * qty) / input.goldPerHour;
-      if (hours < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
+      if ((offer.label ? hours * WTB_FACTOR : hours) < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
     }
     const recipe = input.craft[item];
     if (recipe && depth < 4) {
@@ -179,7 +181,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         if (lvl) notes.push(`${id} wird auf Stufe +${lvl} gebraucht (Compound/Upgrade)`);
       }
       if (recipe.quest) notes.push(`Quest-Rezept (${recipe.quest}), nur ueber den NPC`);
-      if (feasible && hours < best.hours) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
+      if (feasible && hours < (best.kind === "market" && /^WTB/.test(best.text) ? best.hours * WTB_FACTOR : best.hours)) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
       else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat ohne Quelle: ${parts.filter((x) => x.endsWith(": ?")).join(", ")}` };
     }
     const season = input.seasonal?.(item);

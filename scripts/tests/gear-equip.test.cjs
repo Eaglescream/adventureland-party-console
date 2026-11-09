@@ -55,3 +55,13 @@ test('Compound-Teile: hoehere Stufe desselben Teils wird angelegt, gleiche oder 
  assert.equal(betterThanWorn(mk(3,2)),false);
  assert.equal(betterThanWorn(mk(2,3,'skullamulet')),false);
 });
+
+test('anderes Teil wird nach Wert getauscht: niedrigere Stufe genuegt, wenn es mehr Kampfwert bringt', () => {
+  const { betterThanWorn } = require('../../runtime/gear-plan/equip.ts');
+  const row = (stockLevel, swapGain) => ({ character: 'M', slot: 'shoes', status: 'upgrade', item: 'wingedboots', level: 9, worn: { name: 'shoes', level: 7 }, stock: { name: 'wingedboots', level: stockLevel, count: 1, where: 'M' }, steps: { kind: 'upgrade', feasible: true }, swapGain });
+  assert.equal(betterThanWorn(row(4, 16.8)), true, '+4 bringt Wert, obwohl unter +7');
+  assert.equal(betterThanWorn(row(0, -8.3)), false, '+0 bringt weniger');
+  assert.equal(betterThanWorn(row(3, 0)), false, 'gleicher Wert tauscht nicht');
+  assert.equal(betterThanWorn(row(9, undefined)), true, 'ohne Wert gilt die alte Regel (Stufe >= getragen)');
+  assert.equal(betterThanWorn(row(4, undefined)), false, 'ohne Wert und unter dem Getragenen: nicht tauschen');
+});

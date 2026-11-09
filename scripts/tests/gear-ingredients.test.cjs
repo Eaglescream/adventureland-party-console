@@ -121,3 +121,17 @@ test('Kooperatives Monster mit niedrigem Angriff (Phoenix) ist eine Quelle, ein 
   assert.notEqual(route('hardcoop').kind, 'drop');
   assert.notEqual(route('boss').kind, 'drop');
 });
+
+test('WTB-Auftrag ist keine verlaessliche Quelle: eine machbare Craft-Route geht vor, ein echtes Angebot nicht', () => {
+  const mk = (label) => createRouter({
+    drops: (i) => i === 'feather' ? [{ monsterId: 'bird', rate: 0.5 }] : [],
+    bestiary: new Map([['bird', mon('bird', 400, 24)]]),
+    craft: { boots: { items: [[20, 'feather']], cost: 120000 } },
+    shopPrice: () => null, dps: 10000, luck: 100, rollers: 1, goldPerHour: 1e6,
+    marketPrice: (i) => i === 'boots' ? { gold: label ? 100000 : 20000, level: 0, ...(label ? { label: 'WTB-Auftrag:' } : {}) } : null,
+  });
+  assert.equal(mk(true)('boots', 3).kind, 'craft', 'WTB verliert gegen den Craft');
+  assert.equal(mk(false)('boots', 3).kind, 'market', 'ein echtes Angebot bleibt billiger');
+  const only = createRouter({ drops: () => [], bestiary: new Map(), craft: {}, shopPrice: () => null, dps: 1, luck: 100, rollers: 1, goldPerHour: 1e6, marketPrice: () => ({ gold: 5, level: 0, label: 'WTB-Auftrag:' }) });
+  assert.equal(only('x', 1).kind, 'market', 'ohne Alternative bleibt der WTB');
+});

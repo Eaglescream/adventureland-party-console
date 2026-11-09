@@ -23,6 +23,10 @@ export interface NeedRow {
   /** Stat-Scroll laut Plan (stat_type); sonst gilt das Hauptattribut der Klasse. */
   statType?: string;
   ctype?: string;
+  /** Planziel, wenn die Zeile gerade nur den naechsten Schritt (naechste Stufe mit Mehrwert) verfolgt. */
+  planLevel?: number;
+  /** Kampfwert-Zuwachs, wenn das Bestandsteil das getragene (andere) Teil ersetzt; fehlt er, gilt nur der Stufenvergleich. */
+  swapGain?: number;
   /** Uebergangsteil fuer einen leeren Slot: passt zum Slot und zur Klasse, ist aber nicht das geplante Teil. */
   interim?: StockItem;
   route?: Route;
@@ -59,6 +63,8 @@ export interface NeedsInput {
   directBuy?: (item: string, level: number) => { hours: number; gold: number; level: number; upgradeTo?: number; seller?: string } | null;
   /** Passt das Teil in den Slot und darf die Klasse es tragen? Nur dafuer wird ein Uebergangsteil gesucht (ohne Waffen). */
   fitsSlot?: (item: string, slot: SlotKey, ctype: string) => boolean;
+  /** Naechste Stufe ab `from` (hoechstens `wish`), die gegenueber dem Stand im Slot Kampfwert bringt: das Ziel fuer den naechsten Schritt (Stufe fuer Stufe statt gleich Planziel). */
+  usefulLevel?: (row: NeedRow, item: string, from: number, wish: number) => number;
   levelCost?: (item: string, from: number, to: number, owned: boolean) => { copies: number; scrollHours: number; kind: string | null; feasible: boolean } | null;
 }
 
@@ -121,6 +127,12 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     }
     unmet.push(entry);
   }
+  // Naechster Schritt: die kleinste Stufe ab `from` mit Mehrwert (nie ueber das Planziel, nie unter `from`).
+  const stepGoal = (row: NeedRow, item: string, from: number, wish: number): number => {
+    if (!input.usefulLevel || wish <= from) return wish;
+    const goal = input.usefulLevel(row, item, from, wish);
+    return Number.isFinite(goal) ? Math.max(from, Math.min(wish, Math.round(goal))) : wish;
+  };
   const needBase: { row: NeedRow; wish: SlotWish }[] = [];
   const stepRows: { row: NeedRow; copies: number; scrollHours: number }[] = [];
   // Wer am wenigsten traegt, bekommt zuerst ein Stueck aus dem Bestand: ein +7 geht an den Charakter mit +6, nicht an den mit +8, der es nur als Rohling braeuchte.
@@ -130,9 +142,11 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     const lower = take(stock, accepted, "lower");
     if (lower) {
       lower.entry.count -= 1;
-      const cost = input.levelCost?.(lower.wished.name, lower.entry.level, lower.wished.level, true) ?? null;
-      Object.assign(entry.row, { status: "upgrade", item: lower.wished.name, level: lower.wished.level, stock: { ...lower.entry, count: 1 } });
-      entry.row.note = `${lower.entry.name} +${lower.entry.level} in ${lower.entry.where}, braucht +${lower.wished.level}`;
+      const goal = stepGoal(entry.row, lower.wished.name, lower.entry.level + 1, lower.wished.level);
+      if (goal < lower.wished.level) entry.row.planLevel = lower.wished.level;
+      const cost = input.levelCost?.(lower.wished.name, lower.entry.level, goal, true) ?? null;
+      Object.assign(entry.row, { status: "upgrade", item: lower.wished.name, level: goal, stock: { ...lower.entry, count: 1 } });
+      entry.row.note = `${lower.entry.name} +${lower.entry.level} in ${lower.entry.where}, braucht +${goal}${goal < lower.wished.level ? ` (Plan +${lower.wished.level})` : ""}`;
       if (cost) {
         entry.row.steps = cost;
         if (!cost.feasible) entry.row.note += " (Stufe nicht berechenbar)";
@@ -175,6 +189,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
       const r = input.route(alt.name, 1);
       if (r.hours < route.hours) { pick = alt; route = r; }
     }
+    const goal = stepGoal(entry.row, pick.name, entry.row.worn?.name === pick.name ? entry.row.worn.level + 1 : 0, pick.level);
+    if (goal < pick.level) { entry.row.planLevel = pick.level; pick = { ...pick, level: goal }; }
     const cost = pick.level > 0 ? input.levelCost?.(pick.name, 0, pick.level, false) ?? null : null;
     Object.assign(entry.row, { item: pick.name, level: pick.level, route });
     if (cost) entry.row.steps = cost;
