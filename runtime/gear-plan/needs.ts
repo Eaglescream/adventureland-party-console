@@ -9,7 +9,7 @@ export interface CharacterView {
   slots: Partial<Record<SlotKey, { name: string; level: number }>>;
 }
 /** Nicht getragene Teile: Bank und Inventare. */
-export interface StockItem { name: string; level: number; count: number; where: string }
+export interface StockItem { name: string; level: number; count: number; where: string; /** Markiert, gesperrt oder gebunden: darf nicht als Craft-Zutat zaehlen. */ reserved?: boolean }
 
 export type NeedStatus = "ok" | "ignored" | "later" | "have" | "upgrade" | "farm" | "slow" | "manual";
 
@@ -34,6 +34,10 @@ export interface ShoppingEntry {
   item: string; qty: number; characters: string[];
   status: "farm" | "slow" | "manual";
   route: Route; hours: number;
+  /** Craft: so viele Stueck lassen sich sofort aus dem Bestand herstellen. */
+  craftNow?: number;
+  /** Craft: gesamter Zutatenbedarf der Route (Name -> Menge). */
+  needs?: Record<string, number>;
   /** Hoechste gewuenschte Stufe unter den Bedarfen. */
   maxLevel: number;
   /** Stunden fuer Schriftrollen (Upgrade/Compound) in `hours` bereits enthalten. */
@@ -46,7 +50,7 @@ export interface NeedsInput {
   plans: GearPlan[];
   assignments: Assignment[];
   stock: StockItem[];
-  route: (item: string, qty?: number) => Route;
+  route: (item: string, qty?: number, owned?: Record<string, number>) => Route;
   maxHoursPerItem: number;
   /** Stunden, die der Kauf am Markt kosten wuerde (Preis / Gold je Stunde); null = kein Marktpreis bekannt. */
   marketHours?: (item: string) => number | null;
@@ -157,6 +161,9 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     }
   }
 
+  // Zutaten-Bestand: was nach der Verteilung an die Slots uebrig ist (Stufe 0), deckt Craft-Zutaten. Wird je Route verbraucht, damit nichts doppelt zaehlt.
+  const owned: Record<string, number> = {};
+  for (const s of stock) if (s.count > 0 && s.level === 0 && !s.reserved) owned[s.name] = (owned[s.name] || 0) + s.count;
   // Rest beschaffen: je Bedarf die guenstigste Route unter den akzeptierten Teilen, danach je Item zusammenfassen.
   // Stufen kosten zusaetzlich Grundteile (Fehlversuche zerstoeren Teile) und Schriftrollen.
   const groups = new Map<string, { qty: number; pieces: number; scrollHours: number; characters: Set<string>; maxLevel: number; rows: NeedRow[]; limit: number; direct?: { hours: number; gold: number; level: number } }>();
@@ -212,7 +219,9 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     }
     const item = key;
     if (group.qty <= 0 && group.scrollHours <= 0) continue;
-    const route = group.qty > 0 ? input.route(item, group.qty) : { kind: "none" as const, hours: 0, text: "" };
+    const route = group.qty > 0 ? input.route(item, group.qty, owned) : { kind: "none" as const, hours: 0, text: "" };
+    for (const [k, v] of Object.entries(route.uses || {})) owned[k] = Math.max(0, (owned[k] || 0) - v);
+    const craftNow = route.kind === "craft" && route.craftNow ? Math.min(route.craftNow, group.qty) : 0;
     const total = route.hours + group.scrollHours;
     const manual = group.qty > 0 && route.kind === "none";
     // Erlaubt: die feste Grenze je Teil, oder was der Kauf aller Grundteile am Markt kosten wuerde (je Grundteil).
@@ -220,7 +229,7 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     const allowed = Math.max(group.limit * Math.max(1, group.pieces), marketEach != null && Number.isFinite(marketEach) ? marketEach * group.qty : 0);
     const status = manual ? "manual" : "farm";
     for (const r of group.rows) if (r.status !== "manual") r.status = status;
-    shopping.push({ item, qty: group.qty, characters: [...group.characters], status, route: group.qty > 0 ? route : { kind: "none", hours: 0, text: "nur Schriftrollen" }, hours: total, maxLevel: group.maxLevel, scrollHours: group.scrollHours });
+    shopping.push({ item, qty: group.qty, characters: [...group.characters], status, route: group.qty > 0 ? route : { kind: "none", hours: 0, text: "nur Schriftrollen" }, hours: total, maxLevel: group.maxLevel, scrollHours: group.scrollHours, ...(craftNow ? { craftNow } : {}), ...(route.needs ? { needs: route.needs } : {}) });
   }
   shopping.sort((a, b) => a.hours - b.hours);
   const farmHours = shopping.filter((x) => x.status === "farm").reduce((sum, x) => sum + x.hours, 0);

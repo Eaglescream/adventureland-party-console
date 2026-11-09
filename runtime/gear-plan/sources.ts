@@ -20,6 +20,12 @@ export interface Route {
   gold?: number;
   notes?: string[];
   targets?: FarmTarget[];
+  /** Craft: aus dem Bestand gedeckte Zutaten (Name -> Menge), vom Aufrufer vom Bestand abzuziehen. */
+  uses?: Record<string, number>;
+  /** Craft: gesamter Zutatenbedarf der Route (alle Ebenen), unabhaengig vom Bestand. */
+  needs?: Record<string, number>;
+  /** Craft: so viele Stueck lassen sich sofort aus dem Bestand herstellen (alle direkten Zutaten da, keine Zutat mit Stufe). */
+  craftNow?: number;
 }
 export const NO_ROUTE: Route = { kind: "none", hours: Infinity, text: "keine farmbare Quelle" };
 
@@ -55,7 +61,7 @@ export function isBoss(m?: Bestiary): boolean {
 /** Zwischenschritte, die ein zufaelliges Teil liefern (Kisten und Edelsteine zum Eintauschen). */
 const RANDOM_EXCHANGE = /(^|_)(weaponbox|armorbox|jewellerybox|gem[0-3]|gemfragment)$/;
 
-export function createRouter(input: RouterInput): (item: string, qty?: number) => Route {
+export function createRouter(input: RouterInput): (item: string, qty?: number, owned?: Record<string, number>) => Route {
   const ceiling = input.killsCeiling ?? Infinity;
   const parallel = input.parallel ?? 3;
   const efficiency = input.respawnEfficiency ?? 0.48;
@@ -120,11 +126,14 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
     return best;
   }
 
-  function route(item: string, qty = 1, depth = 0): Route {
+  // owned: Bestand an Zutaten (Name -> Menge, Stufe 0). Mit Bestand wird nicht zwischengespeichert (das Ergebnis haengt vom Bestand ab);
+  // die Rekursion ist durch die Tiefe begrenzt. Verbrauch meldet die Route in `uses`, der Aufrufer zieht ihn ab.
+  function route(item: string, qty = 1, depth = 0, owned?: Record<string, number>): Route {
+    const useOwned = !!owned && Object.values(owned).some((v) => v > 0);
     const key = `${item}x${qty}`;
-    const cached = memo.get(key);
+    const cached = useOwned ? undefined : memo.get(key);
     if (cached) return cached;
-    memo.set(key, NO_ROUTE); // Zyklenschutz
+    if (!useOwned) memo.set(key, NO_ROUTE); // Zyklenschutz
     let best: Route = bestDrop(item, qty);
     const price = input.shopPrice(item);
     if (price != null) {
@@ -142,17 +151,31 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
       const parts: string[] = [];
       const notes: string[] = [];
       const targets: FarmTarget[] = [];
+      const left: Record<string, number> = { ...(owned || {}) };
+      const uses: Record<string, number> = {};
+      const needs: Record<string, number> = {};
+      let craftNow = (recipe.items || []).length ? Infinity : 0;
       let feasible = true;
       for (const [n, id, lvl] of recipe.items || []) {
-        const sub = route(id, n * qty, depth + 1);
+        const need = n * qty;
+        needs[id] = (needs[id] || 0) + need;
+        // Zutaten mit Stufe zaehlen nie aus dem Bestand (hoehere Teile werden nicht verbraucht).
+        const have = lvl ? 0 : Math.min(need, left[id] || 0);
+        if (have > 0) { left[id]! -= have; uses[id] = (uses[id] || 0) + have; }
+        if (lvl || !((owned?.[id] || 0) >= n)) craftNow = 0; else craftNow = Math.min(craftNow, Math.floor((owned![id] || 0) / n));
+        const rest = need - have;
+        if (rest <= 0) { parts.push(`${n}x ${id} (vorhanden)`); continue; }
+        const sub = route(id, rest, depth + 1, left);
         if (sub.kind === "none") { feasible = false; parts.push(`${n}x ${id}: ?`); continue; }
+        for (const [k, v] of Object.entries(sub.uses || {})) { left[k] = (left[k] || 0) - v; uses[k] = (uses[k] || 0) + v; }
+        for (const [k, v] of Object.entries(sub.needs || {})) needs[k] = (needs[k] || 0) + v;
         hours += sub.hours;
         targets.push(...(sub.targets || []));
-        parts.push(`${n}x ${id} (${sub.hours < 0.05 ? "<3 min" : sub.hours.toFixed(1) + " h"})`);
+        parts.push(`${n}x ${id} (${have > 0 ? `${have} von ${need} vorhanden, Rest ` : ""}${sub.hours < 0.05 ? "<3 min" : sub.hours.toFixed(1) + " h"})`);
         if (lvl) notes.push(`${id} wird auf Stufe +${lvl} gebraucht (Compound/Upgrade)`);
       }
       if (recipe.quest) notes.push(`Quest-Rezept (${recipe.quest}), nur ueber den NPC`);
-      if (feasible && hours < best.hours) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets };
+      if (feasible && hours < best.hours) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
       else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat ohne Quelle: ${parts.filter((x) => x.endsWith(": ?")).join(", ")}` };
     }
     const season = input.seasonal?.(item);
@@ -160,5 +183,5 @@ export function createRouter(input: RouterInput): (item: string, qty?: number) =
     memo.set(key, best);
     return best;
   }
-  return (item, qty = 1) => route(item, qty);
+  return (item, qty = 1, owned) => route(item, qty, 0, owned);
 }

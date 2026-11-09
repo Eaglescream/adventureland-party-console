@@ -1,7 +1,7 @@
 // Gearplaner-Dienst: /eagle/gear-plan (GET = Stand mit Pruefmeldungen, POST = Aktion).
 // Zustand liegt in <data>/gear-plans.json (atomar geschrieben, mit .bak der Vorversion).
 // Aendert nichts an Charakteren; der Farm-Treiber folgt in einer spaeteren Phase.
-import { planMerchant, stepCommand } from "../../runtime/gear-plan/merchant.ts";
+import { planMerchant, stepRequest } from "../../runtime/gear-plan/merchant.ts";
 import { addCrowdSample, alternatives, averagePlayers, crowdLevel, crowdedLongEnough, observeCrowd, pickAlternative, type CrowdSample } from "../../runtime/gear-plan/crowd.ts";
 import { decideJobs, inFlight, type JobBook } from "../../runtime/gear-plan/jobs.ts";
 import { rankRows } from "../../runtime/gear-plan/rank.ts";
@@ -23,6 +23,8 @@ import { addSample, type RateLedger } from "../../runtime/gear-plan/rates.ts";
 
 /** Ohne "allowRisky" werden Monster mit mehr Angriff nicht automatisch gejagt. */
 const RISKY_ATTACK = 500;
+/** Craft-Routen, die insgesamt laenger dauern, liefern keine Farmziele und keine Zutaten-Reserve (z. B. 570 h fuer cave_amber). */
+const CRAFT_ROUTE_CAP_HOURS = 300;
 
 export function createGearService(root: string, data: string, port = 3010) {
   const file = path.join(data, "gear-plans.json");
@@ -79,7 +81,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       if (!farm.enabled || farm.dryRun) { rmSync(holdFile, { force: true }); return; }
       const base = `http://127.0.0.1:${port}`;
       const needs = await computeNeeds();
-      const decision = chooseFarmTarget(needs.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+      const decision = chooseFarmTarget(needs.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow(), maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS });
       if (!decision.choice) { rmSync(holdFile, { force: true }); return; }
       // Ziel nicht ohne Not wechseln: ein Ziel, das eben gewaehlt wurde und noch zulaessig ist, behaelt der Treiber mindestens 90 Minuten.
       // Hintergrund: die Zeitgrenze haengt am Marktwert und schwankt, dadurch fiel ein Ziel zeitweise heraus und das Farmen sprang zwischen Monstern.
@@ -161,9 +163,10 @@ export function createGearService(root: string, data: string, port = 3010) {
       // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
-      const steps = planMerchant(ranked((await computeNeeds()).rows, state, decide).map((r) => r.row), state, decide)
-        .map((step) => ({ step, body: step.kind === "unsell" ? ({ type: "unsell", item: step.item } as Record<string, unknown>) : stepCommand(step) }))
-        .filter((x): x is { step: typeof x.step; body: NonNullable<typeof x.body> } => !!x.body);
+      const needsNow = await computeNeeds();
+      const steps = planMerchant(ranked(needsNow.rows, state, decide).map((r) => r.row), state, decide, needsNow.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS })
+        .map((step) => { const req = stepRequest(step); return { step, path: req?.path ?? "/party-api/command", body: step.kind === "unsell" ? ({ type: "unsell", item: step.item } as Record<string, unknown>) : req?.body }; })
+        .filter((x): x is { step: typeof x.step; path: string; body: Record<string, unknown> } => !!x.body);
       // Auftragsbuch: ein Schritt laeuft, bis er verschwindet (Fortschritt); erst nach 15 Minuten wird wiederholt, dann gemeldet.
       const book0 = readJobs();
       const keyOf = (x: { step: any; body: any }) => JSON.stringify(x.body);
@@ -176,10 +179,10 @@ export function createGearService(root: string, data: string, port = 3010) {
         const { step, body } = x;
         const key = keyOf(x);
         if (!allowed.has(key)) continue;
-        const physical = ["stat", "give", "withdraw", "equip"].includes(step.kind);
+        const physical = ["stat", "give", "withdraw", "equip", "craft"].includes(step.kind);
         const skip = (): void => { if (book0[key]) book[key] = book0[key]!; else delete book[key]; };
         if (physical ? sentPhysical >= 6 : sent >= 20) { skip(); continue; }
-        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell"].includes(step.kind)) { skip(); continue; }
+        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell", "keep"].includes(step.kind)) { skip(); continue; }
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) { skip(); continue; }
         let times = 1;
         if (step.kind === "buy") {
@@ -193,7 +196,7 @@ export function createGearService(root: string, data: string, port = 3010) {
           sent += 1; note("merchant", { step: "unsell", target: step.target, item: step.item, times: 1, why: step.why, http: r.status }); continue;
         }
         let status = 0;
-        for (let n = 0; n < times; n++) status = (await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify(body) })).status;
+        for (let n = 0; n < times; n++) status = (await fetch(`${base}${x.path}`, { method: "POST", headers, body: JSON.stringify(body) })).status;
         if (step.kind === "upgradeRule" && status === 200 && step.quantity > 0)
           await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: step.character, type: "update-auto-upgrade-rule", ruleKey: `${step.item.name}@+0`, tiers: step.tiers, quantity: step.quantity }) });
         if (physical) sentPhysical += 1; else sent += 1;
@@ -287,11 +290,11 @@ export function createGearService(root: string, data: string, port = 3010) {
           if (!needsCache || Date.now() - needsCache.at > 60_000) needsCache = { at: Date.now(), value: await computeNeeds() };
           const farm = load().farm;
           const value = needsCache.value as { shopping: Parameters<typeof chooseFarmTarget>[0]; rows: Parameters<typeof planEquips>[0] };
-          const decision = chooseFarmTarget(value.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow() });
+          const decision = chooseFarmTarget(value.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow(), maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS });
           const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
           const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
           const order = ranked(value.rows as any[], live, dec);
-          res.end(JSON.stringify({ ...value, farm, decision, jobs: Object.entries(readJobs()).map(([k, e]) => ({ step: e.meta?.kind, target: e.meta?.target, item: e.meta?.item, tries: e.tries, ageMin: Math.round((Date.now() - e.first) / 60000), stuck: e.stuck?.reason })).sort((a, b) => Number(!!b.stuck) - Number(!!a.stuck) || b.ageMin - a.ageMin), equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec) }));
+          res.end(JSON.stringify({ ...value, farm, decision, jobs: Object.entries(readJobs()).map(([k, e]) => ({ step: e.meta?.kind, target: e.meta?.target, item: e.meta?.item, tries: e.tries, ageMin: Math.round((Date.now() - e.first) / 60000), stuck: e.stuck?.reason })).sort((a, b) => Number(!!b.stuck) - Number(!!a.stuck) || b.ageMin - a.ageMin), equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec, value.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS }) }));
         } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
         return true;
       }

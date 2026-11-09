@@ -1,6 +1,6 @@
 // Haendler-Routine des Gearplaners (Phase 6.2): aus den Bedarfszeilen werden Auftraege fuer den Haendler.
 // Rein: liefert nur die Liste; ausgefuehrt wird sie von gear-service ueber die bestehenden Befehle (withdraw, give, auto-compound-mark).
-import type { NeedRow } from "./needs.ts";
+import type { NeedRow, ShoppingEntry } from "./needs.ts";
 import { betterThanWorn, stockOf } from "./equip.ts";
 import type { Decision } from "./worth.ts";
 
@@ -17,6 +17,8 @@ export type MerchantStep =
   | { kind: "collect"; character: string; target: string; item: { name: string; level: number }; why: string }
   | { kind: "unsell"; character: string; target: string; item: AnyObj; why: string }
   | { kind: "stat"; character: string; target: string; slot: number; item: AnyObj; statType: string; why: string }
+  | { kind: "craft"; character: string; target: string; item: { name: string; level: number }; quantity: number; why: string }
+  | { kind: "keep"; character: string; target: string; item: AnyObj; keep: number; why: string }
   | { kind: "note"; target: string; item: string; why: string };
 /** Bewertet einen Schritt (Offering-Check); fehlt er, wird nicht geprueft. */
 export type Decide = (item: string, level: number) => Decision | null;
@@ -41,7 +43,8 @@ function find(state: AnyObj, merchant: string, name: string, level: number, used
   return null;
 }
 
-export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): MerchantStep[] {
+export const CRAFT_PER_RUN = 3;
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number } = {}): MerchantStep[] {
   const merchant: string | undefined = state.merchantCharacter;
   if (!merchant) return [];
   const out: MerchantStep[] = [];
@@ -49,9 +52,14 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
   const marked = new Set<string>();
   const autos: AnyObj[] = state.autoCompounds?.[merchant] || [];
   const buyMarked = new Set<string>();
+  // Zeilen, fuer die eine Auto-Upgrade-Regel auf +0 gilt: Laden-Teile ohne Bestand, und +0-Reserve beim Haendler, die weit unter dem Getragenen liegt
+  // (z. B. Wanderer-Gear: Markt-/Drop-Teile, die ohne Regel nie hochgestuft wuerden, weil der Einzelweg solche Teile ueberspringt).
+  const farReserve = (r: NeedRow) => !!r.stock && r.stock.where === merchant && r.stock.level === 0 && r.worn?.name === r.item && r.worn.level - r.stock.level > 1;
+  const ruleRow = (r: NeedRow) => r.character !== merchant && r.level > 0 && r.steps?.kind === "upgrade" && r.steps.feasible === true &&
+    ((r.status === "farm" && r.route?.kind === "npc" && !r.stock) || (r.status === "upgrade" && farReserve(r)));
   for (const row of rows) {
     // Laden-Teile, die auf eine Stufe sollen: Auto-Upgrade-Regel auf +0, Zielstufe = getragene Stufe + 1 (hoechstens das Planziel), Menge = Zahl der Bedarfe.
-    if (row.character !== merchant && row.status === "farm" && row.route?.kind === "npc" && row.level > 0 && row.steps?.kind === "upgrade" && row.steps.feasible && !row.stock) {
+    if (ruleRow(row)) {
       const key = `${row.item}@+0`;
       const sameWorn = row.worn && row.worn.name === row.item ? row.worn.level : null;
       // Sichere Stufen (Chance ohne Offering >= SAFE_CHANCE) in einem Zug mitnehmen: eine Stufe ueber dem Getragenen ist die Untergrenze, danach geht es weiter, solange der naechste Schritt sicher ist.
@@ -64,12 +72,12 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
         return Math.max(t, Math.min(UPGRADE_BULK, cap));
       };
       // Mehrere Bedarfe fuer dasselbe Teil teilen sich eine Regel: es gilt die niedrigste Zielstufe. So bekommt zuerst der Charakter mit dem kleinsten Stand sein Teil, danach rueckt die Regel nach.
-      const tiers = Math.min(...rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock && r.level > 0).map(tierOf));
+      const tiers = Math.min(...rows.filter((r) => r.item === row.item && ruleRow(r)).map(tierOf));
       const rule = (state.autoUpgradeMarks?.[merchant] || {})[key];
       const ruleTiers = Number(rule && typeof rule === "object" ? rule.tiers : rule);
       // Menge 0 = aufgebraucht: der Server lehnt Aenderungen daran ab, solange keine Menge >= 1 mitgeschickt wird.
       const ruleQty = rule && typeof rule === "object" && typeof rule.quantity === "number" ? rule.quantity : -1;
-      const wanted = rows.filter((r) => r.item === row.item && r.character !== merchant && r.status === "farm" && r.route?.kind === "npc" && !r.stock).length;
+      const wanted = rows.filter((r) => r.item === row.item && ruleRow(r)).length;
       if (rule === undefined && !buyMarked.has(`r:${key}`)) {
         buyMarked.add(`r:${key}`);
         out.push({ kind: "upgradeRule", character: merchant, target: row.character, item: { name: row.item, level: 0 }, tiers, quantity: wanted, why: `${row.item}: Auto-Upgrade +0 -> +${tiers}, Menge ${wanted} (${row.character} ${row.slot}, getragen ${sameWorn != null ? "+" + sameWorn : "anderes Teil"})` });
@@ -91,7 +99,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
       const have = ((state.characters?.[merchant]?.items || []) as AnyObj[]).filter((e) => e && e.item?.name === row.item && (e.item.level ?? 0) === 0).length;
       // Nur so viele Grundteile, wie die Regel Bedarfe hat (Menge), abzueglich dem, was schon da oder bestellt ist.
       const missing = Math.max(0, (Number(rule && typeof rule === "object" ? rule.quantity : 0) > 0 ? Number((rule as AnyObj).quantity) : wanted) - pending - have);
-      if (missing > 0 && !buyMarked.has(`b:${row.item}`)) {
+      if (missing > 0 && row.route?.kind === "npc" && !buyMarked.has(`b:${row.item}`)) {
         buyMarked.add(`b:${row.item}`);
         out.push({ kind: "buy", count: missing, character: merchant, target: row.character, item: { name: row.item }, why: `${row.item} im Laden kaufen fuer ${row.character} (${row.slot})` });
       }
@@ -118,7 +126,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
           if (!pending) out.push({ kind: "stat", character: merchant, target: row.character, slot: at.slot, item: entry.item, statType: want, why: `${name} +${level}: ${want}-Scroll vor der Auslieferung an ${row.character}` });
           continue;
         }
-        used.add(`m:${at.slot}`); out.push({ kind: "give", character: merchant, target: row.character, item, slot: at.slot, why: `${name} +${level} liegt beim Haendler, ${row.character} braucht es (${row.slot})` }); }
+        used.add(`m:${at.slot}`); out.push({ kind: "give", character: merchant, target: row.character, item: (entry?.item as { name: string; level: number } | undefined) ?? item, slot: at.slot, why: `${name} +${level} liegt beim Haendler, ${row.character} braucht es (${row.slot})` }); }
       else if (at?.where === "bank") {
         // Das abgeholte Teil muss beim Haendler bleiben, bis es uebergeben ist: ohne Merchant-Markierung auf genau diese Stufe raeumen
         // Auto-Compound und Inventarbereinigung es wieder in die Bank.
@@ -205,7 +213,39 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide): M
     const it = rule?.item;
     if (it && needed.has(it.name) && (Number(it.level) || 0) <= (needed.get(it.name) ?? 0)) out.push({ kind: "unsell", character: merchant, target: merchant, item: it, why: `Verkaufsregel fuer ${it.name} +${it.level ?? 0} entfernt (Teil gehoert zum aktuellen Gearing)` });
   }
+  // Craften: alle Zutaten eines gebrauchten Teils liegen schon vor (Bank, Haendler, Kaempfer), dann stellt der Haendler es selbst her.
+  // Nur Teile mit Bedarf (Status farm), hoechstens CRAFT_PER_RUN je Lauf, nicht doppelt, solange derselbe Auftrag in der Warteschlange steht.
+  const crafting = new Set<string>();
+  for (const job of [state.merchantCurrent, ...((state.merchantQueue || []) as AnyObj[])] as AnyObj[])
+    for (const line of (job?.order?.crafts || []) as AnyObj[]) crafting.add(String(line?.id));
+  for (const e of shopping) {
+    if (e.status !== "farm" || e.route.kind !== "craft" || !(Number(e.craftNow) > 0) || crafting.has(e.item)) continue;
+    const quantity = Math.min(Number(e.craftNow), e.qty, CRAFT_PER_RUN);
+    out.push({ kind: "craft", character: merchant, target: e.characters[0] || merchant, item: { name: e.item, level: 0 }, quantity, why: `${quantity}x ${e.item} craften: alle Zutaten sind vorhanden (${e.characters.join(", ")})` });
+  }
+  // NPC-Verkaufsregeln fuer Zutaten werden nie unter den Bedarf der machbaren Craft-Routen gesenkt (keep = Bedarf), erst dann wird weiterverkauft.
+  const demand = new Map<string, number>();
+  for (const e of shopping) {
+    if (e.status !== "farm" || e.route.kind !== "craft" || e.hours > (opts.maxCraftRouteHours ?? Infinity)) continue;
+    for (const [name, n] of Object.entries(e.needs || {})) demand.set(name, (demand.get(name) || 0) + n);
+  }
+  for (const rule of Object.values((state.autoNpcSales || {}) as Record<string, AnyObj>)) {
+    const it = rule?.item;
+    if (!it || rule.character || (Number(it.level) || 0) !== 0) continue;
+    const want = demand.get(it.name);
+    if (!want || (Number(rule.keep) || 0) >= want) continue;
+    out.push({ kind: "keep", character: merchant, target: merchant, item: it, keep: want, why: `Verkaufsregel fuer ${it.name}: ${want} Stueck behalten (Zutat fuer Craft, vorher ${Number(rule.keep) || 0})` });
+  }
   return out;
+}
+
+/** Zielroute und Koerper eines Schritts: Befehle gehen an /party-api/command, Craft an den Haendlerauftrag, Verkaufsregeln an die NPC-Verkaeufe. */
+export function stepRequest(step: MerchantStep): { path: string; body: AnyObj } | null {
+  if (step.kind === "craft") return { path: "/party-api/merchant/order", body: { crafts: [{ id: step.item.name, quantity: step.quantity, level: 0 }] } };
+  if (step.kind === "keep") return { path: "/party-api/merchant/auto-npc-sale", body: { action: "set", item: step.item, keep: step.keep } };
+  if (step.kind === "unsell") return { path: "/party-api/merchant/auto-npc-sale", body: { action: "remove", item: step.item } };
+  const body = stepCommand(step);
+  return body ? { path: "/party-api/command", body } : null;
 }
 
 /** Befehlskoerper fuer POST /party-api/command. */

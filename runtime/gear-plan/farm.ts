@@ -11,7 +11,7 @@ export interface FarmChoice {
 }
 export interface FarmDecision { choice: FarmChoice | null; candidates: FarmChoice[]; skipped: string[] }
 
-export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: number; maxHoursPerItem: number; allowSlow?: boolean; exclude?: string[]; maxTargetHours?: number; pin?: string }): FarmDecision {
+export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: number; maxHoursPerItem: number; allowSlow?: boolean; exclude?: string[]; maxTargetHours?: number; pin?: string; maxCraftRouteHours?: number }): FarmDecision {
   const byMonster = new Map<string, FarmChoice>();
   const skipped: string[] = [];
   // Zwei Klassen: sofort lohnende Ziele und solche ueber der Zeitgrenze. Letztere werden erst genommen, wenn kein schnelles Ziel da ist:
@@ -19,6 +19,8 @@ export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: 
   const slow: FarmChoice[] = [];
   for (const entry of shopping) {
     if (entry.status !== "farm" && entry.status !== "slow") { skipped.push(`${entry.item}: ${entry.status === "manual" ? "keine automatische Quelle" : entry.status}`); continue; }
+    // Zutaten einer Craft-Route, deren Gesamtdauer unsinnig lang ist (z. B. ein Teil, das hunderte Stunden Material braucht), sind kein Farmziel.
+    if (entry.route.kind === "craft" && entry.hours > (opts.maxCraftRouteHours ?? Infinity)) { skipped.push(`${entry.item}: Craft-Route braucht ${Math.round(entry.hours).toLocaleString("de-DE")} h`); continue; }
     const usable = true;
     const targets: FarmTarget[] = entry.route.targets || [];
     if (!targets.length) { skipped.push(`${entry.item}: ${entry.route.kind === "market" ? "kauft der Haendler" : entry.route.kind === "npc" ? "Laden" : "kein Monster noetig"}`); continue; }

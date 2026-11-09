@@ -40,3 +40,26 @@ test('Andrang: Ausweichplatz wird angesteuert, auch wenn das Ziel schon gejagt w
   assert.equal(planMove(st, choice, NOW, NOW - 60_000, alt).kind, 'cooldown');
   assert.equal(planMove(st, choice, NOW, NOW - 20 * 60_000, null).kind, 'stay');
 });
+
+const fireroamer = { id: 'fireroamer', name: 'Fire Spirit',
+  locations: [{ map: 'desertland', mapName: 'Desertland', x: 222, y: -827, boundary: [91, -952, 353, -702] }, { map: 'desertland', mapName: 'Desertland', x: 307, y: -782, boundary: [161, -868, 453, -697] }],
+  spawnRecords: [{ sourceMap: 'desertland', count: 4, restrictions: [], map: 'desertland', mapName: 'Desertland', x: 222, y: -827, boundary: [91, -952, 353, -702] },
+    { sourceMap: 'desertland', count: 2, restrictions: [], map: 'desertland', mapName: 'Desertland', x: 307, y: -782, boundary: [161, -868, 453, -697] }] };
+const withAreas = (extra = {}) => base({ monsterChoices: [fireroamer], bestiaryCatalog: [{ id: 'fireroamer', spawnRecords: fireroamer.spawnRecords }], ...extra });
+test('Umzug nutzt nur Orte, die die Konsole als Farm-Area kennt (sonst HTTP 400 "area no longer available")', () => {
+  const { farmingAreas } = require('../../dashboard/lib/farming-areas.ts');
+  const valid = farmingAreas([fireroamer], ['fireroamer']).map((a) => `${a.map}:${a.x},${a.y}`);
+  const p = planMove(withAreas(), { monsterId: 'fireroamer' }, NOW, 0);
+  assert.equal(p.kind, 'move');
+  assert.ok(valid.includes(`${p.location.map}:${p.location.x},${p.location.y}`), `Ort ${p.location.x},${p.location.y} nicht in ${valid}`);
+});
+test('Ausweichplatz ohne passende Farm-Area wird ignoriert statt abgelehnt zu werden', () => {
+  const { farmingAreas } = require('../../dashboard/lib/farming-areas.ts');
+  const valid = farmingAreas([fireroamer], ['fireroamer']).map((a) => `${a.map}:${a.x},${a.y}`);
+  const p = planMove(withAreas(), { monsterId: 'fireroamer' }, NOW, 0, { map: 'desertland', x: 222, y: -827 });
+  assert.ok(valid.includes(`${p.location.map}:${p.location.x},${p.location.y}`));
+});
+test('Monster ohne Farm-Area in der Konsole: kein Befehl, klare Meldung', () => {
+  const p = planMove(base({ monsterChoices: [{ id: 'other', locations: [], spawnRecords: [] }] }), choice, NOW, 0);
+  assert.equal(p.kind, 'nospawn');
+});

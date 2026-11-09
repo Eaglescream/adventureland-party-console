@@ -7,6 +7,12 @@ test('Teil beim Haendler wird uebergeben und soll gleich angelegt werden',()=>{
  assert.deepEqual(s.map(x=>x.kind),['give']);const b=stepCommand(s[0]);
  assert.deepEqual([b.type,b.slot,b.target,b.equipOnDelivery],['give',3,'R',true]);
 });
+test('give traegt den echten Zustand des Teils (stat_type), sonst findet der Charakter es zum Anlegen nicht',()=>{
+ const state=st({characters:{M:{items:[{slot:3,item:{name:'coat',level:9,stat_type:'dex'},meta:{definition:{stat:2}}}]}}});
+ const s=planMerchant([row('R','chest','have','coat',9,'M')],state);
+ assert.deepEqual(s.map(x=>x.kind),['give']);
+ assert.deepEqual(stepCommand(s[0]).item,{name:'coat',level:9,stat_type:'dex'});
+});
 test('Teil in der Bank wird zuerst zum Haendler geholt',()=>{
  const all=planMerchant([row('H','earring1','have','intearring',2,'Bank items0')],st());
  assert.deepEqual(all.map(x=>x.kind),['collect','withdraw']);assert.equal(stepCommand(all[0]).mode,'merchant');assert.deepEqual(stepCommand(all[0]).item,{name:'intearring',level:2});
@@ -199,4 +205,20 @@ test('Ein Teil im Beutel, das erst angelegt werden soll (leerer Slot oder niedri
  assert.equal(n(undefined),0);
  assert.equal(n({name:'helmet',level:3}),0);
  assert.equal(n({name:'helmet',level:6}),1);
+});
+
+test('Reserve +0 beim Haendler weit unter dem Getragenen (Wanderer-Gear, kein Laden-Teil) bekommt eine Auto-Upgrade-Regel, aber keinen Kauf', () => {
+  const heal = (over = {}) => ({ character: 'H', slot: 'helmet', status: 'upgrade', item: 'wcap', level: 9, worn: { name: 'wcap', level: 6 }, stock: { name: 'wcap', level: 0, count: 1, where: 'M' },
+    steps: { copies: 2767, scrollHours: 1, kind: 'upgrade', feasible: true }, ...over });
+  const state = st({ characters: { M: { items: [{ slot: 3, item: { name: 'wcap', level: 0 } }] } } });
+  const s = planMerchant([heal()], state);
+  const rule = s.filter((x) => x.kind === 'upgradeRule');
+  assert.equal(rule.length, 1);
+  assert.deepEqual([rule[0].item, rule[0].tiers, rule[0].quantity], [{ name: 'wcap', level: 0 }, 7, 1]);
+  assert.equal(s.filter((x) => x.kind === 'buy').length, 0);
+  // vorhandene Regel mit anderer Zielstufe wird nachgezogen
+  const upd = planMerchant([heal()], { ...state, autoUpgradeMarks: { M: { 'wcap@+0': { tiers: 5, quantity: 1 } } } }).filter((x) => x.kind === 'upgradeRuleUpdate');
+  assert.equal(upd.length, 1); assert.equal(upd[0].tiers, 7);
+  // Teil liegt nicht beim Haendler (anderer Charakter/Bank): keine Regel
+  assert.equal(planMerchant([heal({ stock: { name: 'wcap', level: 0, count: 1, where: 'Bank items0' } })], state).filter((x) => x.kind === 'upgradeRule').length, 0);
 });

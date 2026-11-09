@@ -42,7 +42,10 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
   const chars: CharacterView[] = [];
   const stock: StockItem[] = [];
   const luckList: number[] = [];
+  // Snapshots von Charakteren, die es nicht mehr gibt (kein Roster-Eintrag, z. B. geloeschte BankBois), sind veraltete Daten und liefern weder Bestand noch Zeilen.
+  const known = new Set(((state.roster || []) as AnyObj[]).map((r) => String(r?.name)));
   for (const name of new Set([...Object.keys(snaps), ...Object.keys(live)])) {
+    if (known.size && !known.has(name) && !live[name]) continue;
     const c = (live[name]?.slots && Object.keys(live[name].slots).length ? live[name] : snaps[name]) || live[name];
     const src = snaps[name] || c;
     const ctype = c?.ctype || src?.ctype;
@@ -52,11 +55,11 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
     chars.push({ name, ctype, level: c?.level || src?.level || 1, slots });
     if (live[name] && ctype !== "merchant" && Number(c?.luck)) luckList.push(Number(c.luck));
     for (const entry of (src?.items || c?.items || []) as AnyObj[]) {
-      const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: name });
+      const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: name, ...(it.m || it.l || it.b ? { reserved: true } : {}) });
     }
   }
   for (const [pack, list] of Object.entries((state.bank?.packs || {}) as AnyObj))
-    for (const entry of (list || []) as AnyObj[]) { const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: `Bank ${pack}` }); }
+    for (const entry of (list || []) as AnyObj[]) { const it = entry?.item; if (it?.name) stock.push({ name: it.name, level: it.level ?? 0, count: it.q || 1, where: `Bank ${pack}`, ...(it.m || it.l || it.b ? { reserved: true } : {}) }); }
   luckList.sort((a, b) => a - b);
   const online = onlineNames(state);
   const fighters = chars.filter((c) => c.ctype !== "merchant" && live[c.name] && (!online || online.has(c.name)));
