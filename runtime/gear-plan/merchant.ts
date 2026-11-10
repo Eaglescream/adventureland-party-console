@@ -263,7 +263,7 @@ export function stepRequest(step: MerchantStep): { path: string; body: AnyObj } 
 /** Befehlskoerper fuer POST /party-api/command. */
 export function stepCommand(step: MerchantStep): AnyObj | null {
   switch (step.kind) {
-    case "withdraw": return { character: step.character, type: "withdraw", item: step.item, pack: step.pack, slot: step.slot, ...(step.upgradeTiers ? { upgradeTiers: step.upgradeTiers } : {}) };
+    case "withdraw": return { character: step.character, type: "withdraw", item: step.item, pack: step.pack, slot: step.slot, removeAutoBankMark: true, ...(step.upgradeTiers ? { upgradeTiers: step.upgradeTiers } : {}) };
     case "give": return { character: step.character, type: "give", item: step.item, slot: step.slot, target: step.target, equipOnDelivery: true };
     case "upgradeMark": return { character: step.character, type: "upgrade-mark", slot: step.slot, item: step.item, tiers: step.tiers };
     case "upgradeRuleUpdate": return { character: step.character, type: "update-auto-upgrade-rule", ruleKey: step.ruleKey, tiers: step.tiers, ...(step.quantity ? { quantity: step.quantity } : {}) };

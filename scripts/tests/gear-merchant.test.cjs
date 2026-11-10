@@ -239,3 +239,10 @@ test('WTB fuer Grundteile: Auftrag nur ohne vorhandenen Auftrag, mit begruendete
   assert.equal(run([entry('cheap', 1, 'market', 'Markt: Stufe +8 von X ab 600.000 Gold')]).length, 0, 'hoehere Stufen sind kein Grundteil-Auftrag');
   assert.equal(run([entry('cheap', 2, 'drop', 'Bat: 1 je 65 Kills')]).length, 0, 'nur wo der Markt der Weg ist');
 });
+
+test('Abheben fuer einen Slot bestaetigt die automatische Bank-Markierung (sonst HTTP 409 und der Auftrag haengt)', () => {
+  const { stepRequest } = require('../../runtime/gear-plan/merchant.ts');
+  const req = stepRequest({ kind: 'withdraw', character: 'M', target: 'H', item: { name: 'hhelmet', level: 0 }, pack: 'items0', slot: 0, why: 'x' });
+  assert.equal(req.path, '/party-api/command');
+  assert.equal(req.body.type, 'withdraw'); assert.equal(req.body.removeAutoBankMark, true);
+});
