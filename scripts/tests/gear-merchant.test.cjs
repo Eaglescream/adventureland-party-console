@@ -222,3 +222,20 @@ test('Reserve +0 beim Haendler weit unter dem Getragenen (Wanderer-Gear, kein La
   // Teil liegt nicht beim Haendler (anderer Charakter/Bank): keine Regel
   assert.equal(planMerchant([heal({ stock: { name: 'wcap', level: 0, count: 1, where: 'Bank items0' } })], state).filter((x) => x.kind === 'upgradeRule').length, 0);
 });
+
+test('WTB fuer Grundteile: Auftrag nur ohne vorhandenen Auftrag, mit begruendetem Preis und kleiner Menge', () => {
+  const { planMerchant, stepRequest } = require('../../runtime/gear-plan/merchant.ts');
+  const entry = (item, qty, kind, text, status = 'farm') => ({ item, qty, characters: ['E'], status, hours: 1, maxLevel: 0, scrollHours: 0, route: { kind, hours: 1, text } });
+  const state = { merchantCharacter: 'M', characters: { M: { items: [] } }, standBids: {} };
+  const bidPrice = (item) => item === 'cheap' ? { price: 11000, why: 'Referenz 10000 (+10 %)' } : null;
+  const run = (shopping, st = state) => planMerchant([], st, undefined, shopping, { bidPrice }).filter((s) => s.kind === 'bid');
+  const one = run([entry('cheap', 2, 'market', 'Markt: ab 10.000 Gold')]);
+  assert.equal(one.length, 1);
+  assert.deepEqual([one[0].item.name, one[0].price, one[0].quantity], ['cheap', 11000, 2]);
+  assert.deepEqual(stepRequest(one[0]), { path: '/party-api/merchant/bid', body: { itemId: 'cheap', price: 11000, quantity: 2, minimumQuality: 0, useStandSlot: true, acceptHigherLevels: true } });
+  assert.equal(run([entry('cheap', 2, 'market', 'WTB-Auftrag: 11.000 Gold')], { ...state, standBids: { cheap: { price: 11000, quantity: 2 } } }).length, 0, 'vorhandener Auftrag bleibt unberuehrt');
+  assert.equal(run([entry('cheap', 2000, 'market', 'Markt: ab 10.000 Gold')]).length, 0, 'zu grosse Menge');
+  assert.equal(run([entry('noref', 2, 'market', 'Markt: ab 10.000 Gold')]).length, 0, 'ohne Preisbezug kein Auftrag');
+  assert.equal(run([entry('cheap', 1, 'market', 'Markt: Stufe +8 von X ab 600.000 Gold')]).length, 0, 'hoehere Stufen sind kein Grundteil-Auftrag');
+  assert.equal(run([entry('cheap', 2, 'drop', 'Bat: 1 je 65 Kills')]).length, 0, 'nur wo der Markt der Weg ist');
+});

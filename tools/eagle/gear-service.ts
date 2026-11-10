@@ -194,7 +194,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
       const needsNow = await computeNeeds();
-      const steps = planMerchant(ranked(needsNow.rows, state, decide).map((r) => r.row), state, decide, needsNow.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS })
+      const steps = planMerchant(ranked(needsNow.rows, state, decide).map((r) => r.row), state, decide, needsNow.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS, bidPrice: (needsNow as { bidPrice?: (item: string) => { price: number; why: string } | null }).bidPrice })
         .map((step) => { const req = stepRequest(step); return { step, path: req?.path ?? "/party-api/command", body: step.kind === "unsell" ? ({ type: "unsell", item: step.item } as Record<string, unknown>) : req?.body }; })
         .filter((x): x is { step: typeof x.step; path: string; body: Record<string, unknown> } => !!x.body);
       // Auftragsbuch: ein Schritt laeuft, bis er verschwindet (Fortschritt); erst nach 15 Minuten wird wiederholt, dann gemeldet.
@@ -212,7 +212,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         const physical = ["stat", "give", "withdraw", "equip", "craft"].includes(step.kind);
         const skip = (): void => { if (book0[key]) book[key] = book0[key]!; else delete book[key]; };
         if (physical ? sentPhysical >= 6 : sent >= 20) { skip(); continue; }
-        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell", "keep"].includes(step.kind)) { skip(); continue; }
+        if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell", "keep", "bid"].includes(step.kind)) { skip(); continue; }
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) { skip(); continue; }
         let times = 1;
         if (step.kind === "buy") {

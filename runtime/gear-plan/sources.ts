@@ -47,6 +47,8 @@ export interface RouterInput {
   marketPrice?: (item: string) => { gold: number; level: number; label?: string } | null;
   /** Saisonteile: Hinweis, wenn das Teil nur zeitweise erhaeltlich ist (z. B. Weihnachten), sonst null. */
   seasonal?: (item: string) => string | null;
+  /** Teile, die es nur ueber Event, Dungeon, Exchange oder Hunt gibt: kein berechneter Farmweg, der Weg steht als Text. */
+  special?: (item: string) => { text: string } | null;
   /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
   parallel?: number;
   /** Anteil der theoretischen Respawn-Rate, der real erreicht wird. Standard 0,48 (gemessen: Tiny Crab 5,75 von 12 Kills/s). */
@@ -143,7 +145,8 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     const cached = useOwned ? undefined : memo.get(key);
     if (cached) return cached;
     if (!useOwned) memo.set(key, NO_ROUTE); // Zyklenschutz
-    let best: Route = bestDrop(item, qty);
+    const special = input.special?.(item) ?? null;
+    let best: Route = special ? NO_ROUTE : bestDrop(item, qty);
     const price = input.shopPrice(item);
     if (price != null) {
       const hours = (price * qty) / input.goldPerHour;
@@ -155,7 +158,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       if ((offer.label ? hours * WTB_FACTOR : hours) < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
     }
     const recipe = input.craft[item];
-    if (recipe && depth < 4) {
+    if (recipe && depth < 4 && !special) {
       let hours = ((Number(recipe.cost) || 0) * qty) / input.goldPerHour;
       const parts: string[] = [];
       const notes: string[] = [];
@@ -187,6 +190,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       if (feasible && hours < (best.kind === "market" && /^WTB/.test(best.text) ? best.hours * WTB_FACTOR : best.hours)) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
       else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat ohne Quelle: ${parts.filter((x) => x.endsWith(": ?")).join(", ")}` };
     }
+    if (special && best.kind === "none") best = { ...NO_ROUTE, text: special.text };
     const season = input.seasonal?.(item);
     if (season) best = { ...best, notes: [...(best.notes || []), season] };
     memo.set(key, best);

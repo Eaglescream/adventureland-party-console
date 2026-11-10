@@ -15,6 +15,15 @@ import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-pl
 import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
 
 type AnyObj = Record<string, any>;
+/** Teile ohne berechenbaren Farmweg (Angaben des Nutzers). */
+const SPECIAL_ITEMS: Record<string, string> = {
+  ecape: "Event (Ostern): Fluffy Blanket, Basket of Eggs",
+  rabbitsfoot: "Exchange: 120 Lucky Coins (selten)",
+  cring: "Dungeon (Crypt)", cearring: "Dungeon (Crypt)",
+  mshield: "Event (Weihnachten)", supermittens: "Event (Weihnachten)",
+  lmace: "Drop Dragold (Boss) oder Exchange-Belohnung",
+  jacko: "Event (Halloween): Suessigkeiten-Tausch",
+};
 let gameData: AnyObj | null = null;
 function loadG(root: string): AnyObj {
   if (gameData) return gameData;
@@ -85,7 +94,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -125,6 +134,18 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
       const bid = (state.standBids as AnyObj | undefined)?.[item];
       const bidPrice = Number(bid?.price);
       return bid && !bid.standSuppressed && bidPrice > 0 && Number(bid.quantity) > 0 ? { gold: bidPrice, level: 0, label: "WTB-Auftrag:" } : null;
+    },
+    // Nur ueber Event, Dungeon, Exchange oder Token zu bekommen (Angaben des Nutzers, Token-Kosten aus G.tokens): wird angezeigt, nicht als Farmweg gerechnet.
+    special: (item) => {
+      const fixed = SPECIAL_ITEMS[item];
+      const tokens: string[] = [];
+      for (const [token, list] of Object.entries((G.tokens || {}) as Record<string, Record<string, number>>)) {
+        const n = list?.[item]; if (!(n > 0)) continue;
+        const npc = G.npcs?.[G.items?.[token]?.npc]?.name;
+        tokens.push(`${n} ${G.items?.[token]?.name || token}${npc ? ` (${npc})` : ""}`);
+      }
+      if (!fixed && !tokens.length) return null;
+      return { text: [fixed, tokens.length ? `Tausch: ${tokens.join(", ")}` : null].filter(Boolean).join("; ") };
     },
     seasonal: (item) => (G.items?.[item]?.set === "holidays" ? "Saisonteil: nur zur Weihnachtszeit regulaer erhaeltlich, sonst Markt" : null),
     drops: (item) => (catalog.get(item)?.meta?.world?.drops || []) as DropRow[],
@@ -188,7 +209,20 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     },
     marketHours: (item) => { const h = Number(history[item]?.marketLow); return h > 0 ? h / gold.value : null; } });
   const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
-  return { ...result, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
+  // Preis fuer einen Kaufauftrag (WTB) auf ein Grundteil: nur mit Bezug (guenstigstes aktuelles +0-Angebot, sonst letzter +0-Preis), +10 %, und hoechstens BID_MAX_HOURS Einkommen je Stueck.
+  const BID_MAX_HOURS = 4;
+  const bidPrice = (item: string): { price: number; why: string } | null => {
+    const asks = listings.filter((l) => l.item === item && l.level === 0 && l.price > 0 && l.price < 1e10).map((l) => l.price);
+    const h = history[item] || {};
+    const ref = asks.length ? { v: Math.min(...asks), src: "guenstigstes +0-Angebot" }
+      : Number(h.recent) > 0 && !(Number(h.recentLevel) > 0) ? { v: Number(h.recent), src: "letzter +0-Preis" }
+      : Number(h.lowest) > 0 && !(Number(h.lowestLevel) > 0) ? { v: Number(h.lowest), src: "niedrigster +0-Preis" } : null;
+    if (!ref || !(gold.value > 0)) return null;
+    const price = Math.ceil(ref.v * 1.1);
+    const hours = price / gold.value;
+    return hours <= BID_MAX_HOURS ? { price, why: `${ref.src} ${Math.round(ref.v).toLocaleString("de-DE")} +10 %, ${hours.toFixed(1)} h Einkommen` } : null;
+  };
+  return { ...result, bidPrice, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
 }
 
 /** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */

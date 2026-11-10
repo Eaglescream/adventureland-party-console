@@ -156,3 +156,14 @@ test('Tinyp (Fairy) ist nie Quelle: kein regulaerer Farmweg, nur passive Jagd; P
     assert.notEqual(r.kind, 'drop', id);
   }
 });
+
+test('Event-/Dungeon-/Exchange-Teile: kein erfundener Farmweg, der Weg steht als Text, Markt und Laden bleiben moeglich', () => {
+  const mk = (extra = {}) => createRouter({
+    drops: () => [{ monsterId: 'm', rate: 1e-9 }], bestiary: new Map([['m', mon('m', 400, 24)]]), craft: {}, shopPrice: () => null,
+    dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6,
+    special: (i) => i === 'ecape' ? { text: 'Event (Ostern): Fluffy Blanket' } : null, ...extra });
+  const r = mk()('ecape', 1);
+  assert.equal(r.kind, 'none'); assert.match(r.text, /Ostern/);
+  assert.equal(mk()('other', 1).kind, 'drop', 'normale Teile bleiben unveraendert');
+  assert.equal(mk({ marketPrice: () => ({ gold: 5e6, level: 0 }) })('ecape', 1).kind, 'market', 'ein Marktangebot bleibt ein Weg');
+});

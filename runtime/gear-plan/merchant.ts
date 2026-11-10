@@ -18,6 +18,7 @@ export type MerchantStep =
   | { kind: "unsell"; character: string; target: string; item: AnyObj; why: string }
   | { kind: "stat"; character: string; target: string; slot: number; item: AnyObj; statType: string; why: string }
   | { kind: "craft"; character: string; target: string; item: { name: string; level: number }; quantity: number; why: string }
+  | { kind: "bid"; character: string; target: string; item: { name: string }; price: number; quantity: number; why: string }
   | { kind: "keep"; character: string; target: string; item: AnyObj; keep: number; why: string }
   | { kind: "note"; target: string; item: string; why: string };
 /** Bewertet einen Schritt (Offering-Check); fehlt er, wird nicht geprueft. */
@@ -44,7 +45,9 @@ function find(state: AnyObj, merchant: string, name: string, level: number, used
 }
 
 export const CRAFT_PER_RUN = 3;
-export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number } = {}): MerchantStep[] {
+/** Hoechstmenge fuer einen automatisch angelegten Kaufauftrag (WTB) auf ein Grundteil. */
+export const BID_MAX_QTY = 10;
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; bidPrice?: (item: string) => { price: number; why: string } | null } = {}): MerchantStep[] {
   const merchant: string | undefined = state.merchantCharacter;
   if (!merchant) return [];
   const out: MerchantStep[] = [];
@@ -223,6 +226,14 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
     const quantity = Math.min(Number(e.craftNow), e.qty, CRAFT_PER_RUN);
     out.push({ kind: "craft", character: merchant, target: e.characters[0] || merchant, item: { name: e.item, level: 0 }, quantity, why: `${quantity}x ${e.item} craften: alle Zutaten sind vorhanden (${e.characters.join(", ")})` });
   }
+  // Kaufauftrag (WTB) fuer Grundteile, die nur ueber den Markt kommen: nur ohne vorhandenen Auftrag, kleine Menge, mit begruendetem Preis (opts.bidPrice).
+  for (const e of shopping) {
+    if (e.status !== "farm" || e.route.kind !== "market" || /^WTB|Stufe \+/.test(e.route.text) || e.qty < 1 || e.qty > BID_MAX_QTY) continue;
+    if ((state.standBids || {})[e.item]) continue;
+    const offer = opts.bidPrice?.(e.item);
+    if (!offer) continue;
+    out.push({ kind: "bid", character: merchant, target: e.characters[0] || merchant, item: { name: e.item }, price: offer.price, quantity: e.qty, why: `Kaufauftrag ${e.qty}x ${e.item} bis ${offer.price.toLocaleString("de-DE")} Gold (${offer.why})` });
+  }
   // NPC-Verkaufsregeln fuer Zutaten werden nie unter den Bedarf der machbaren Craft-Routen gesenkt (keep = Bedarf), erst dann wird weiterverkauft.
   const demand = new Map<string, number>();
   for (const e of shopping) {
@@ -242,6 +253,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
 /** Zielroute und Koerper eines Schritts: Befehle gehen an /party-api/command, Craft an den Haendlerauftrag, Verkaufsregeln an die NPC-Verkaeufe. */
 export function stepRequest(step: MerchantStep): { path: string; body: AnyObj } | null {
   if (step.kind === "craft") return { path: "/party-api/merchant/order", body: { crafts: [{ id: step.item.name, quantity: step.quantity, level: 0 }] } };
+  if (step.kind === "bid") return { path: "/party-api/merchant/bid", body: { itemId: step.item.name, price: step.price, quantity: step.quantity, minimumQuality: 0, useStandSlot: true, acceptHigherLevels: true } };
   if (step.kind === "keep") return { path: "/party-api/merchant/auto-npc-sale", body: { action: "set", item: step.item, keep: step.keep } };
   if (step.kind === "unsell") return { path: "/party-api/merchant/auto-npc-sale", body: { action: "remove", item: step.item } };
   const body = stepCommand(step);
