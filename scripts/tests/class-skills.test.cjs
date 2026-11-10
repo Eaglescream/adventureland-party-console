@@ -238,7 +238,10 @@ test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden ab
  const without=mk(false),withHeal=mk(true);
  const fan=(x)=>blocked(x.r.w,decision('fanofknives',x.ts));
  assert.equal(fan(without),'unsafe combined pull');
- assert.equal(fan(withHeal),null);
+ // Seit der 4-s-Regel rettet die Heilung keinen Pull mehr, den der Rogue ungeheilt nicht ueberstuende (5 x 273 Angriff = ca. 1500/s).
+ assert.equal(fan(withHeal),'unsafe combined pull');
+ withHeal.ts.splice(2);
+ assert.equal(fan(withHeal),null, 'zwei Ziele sind mit Priest in Ordnung');
  withHeal.ts.forEach(t=>t.attack=2000);
  assert.equal(fan(withHeal),'unsafe combined pull');
 });
@@ -248,4 +251,18 @@ test('Pull-Sicherung gilt auch im Gruppenmodus: viele starke neue Ziele ohne Hei
  const ts=[0,1,2,3,4].map(i=>r.add('p'+i,{x:40+i*10,y:0,hp:6400,max_hp:6400,attack:900,frequency:1,damage_type:'magical',resistance:160}));
  assert.equal(blocked(r.w,decision('fanofknives',ts.slice(0,1))),null);
  assert.equal(blocked(r.w,decision('fanofknives',ts)),'unsafe combined pull');
+});
+
+test('Pull-Sicherung: ungeheilt muss der Rogue 4 s ueberstehen (Hawk-Pull), schwache Gegner (Bats) bleiben frei',()=>{
+ const mk=(attack,n)=>{
+  const r=fixture('rogue');r.actor.hp=4470;r.actor.max_hp=4470;r.actor.armor=0;
+  r.ally('Priest',{ctype:'priest',attack:1500,frequency:1,mp:2000,hp:4700,x:5,y:0});
+  const ts=Array.from({length:n},(_,i)=>r.add('h'+i,{attack,frequency:0.8,hp:32000}));
+  r.w.context.mode='scatter';
+  return {r,ts};
+ };
+ const fan=(x)=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(mk(50,5)),null,'5 Bats werden weiter gezogen');
+ assert.equal(fan(mk(480,1)),null,'ein Hawk ist in Ordnung');
+ assert.equal(fan(mk(480,4)),'unsafe combined pull','vier Hawks auf einmal sind zu viel, auch mit Priest');
 });

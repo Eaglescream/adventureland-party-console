@@ -63,6 +63,7 @@ const living = (target: SkillDecision['targets'][number]) => !target.dead && !ta
 function hostileAllowed(w: SkillWorld, d: SkillDecision, target: SkillDecision['targets'][number]): boolean {
   return w.allowed(target, d.skill) && (!target.immune || !!w.skills[d.skill]?.pierces_immunity);
 }
+const PULL_RAW_SECONDS = 4;
 function safePull(w: SkillWorld, d: SkillDecision): boolean {
   if (w.context.mode === 'event' || w.context.mode === 'blocked' || !w.skills[d.skill]?.hostile) return true;
   const pulled = new Set(d.targets.filter(t => !t.target).map(t => t.id));
@@ -72,7 +73,9 @@ function safePull(w: SkillWorld, d: SkillDecision): boolean {
   // Heilung durch einen Priest in der Naehe zaehlt mit (die Haelfte seiner Heilleistung, er heilt auch andere). Spitzenschaden darf sie nicht ersetzen:
   // ohne Heilung muss der Rogue trotzdem zweieinhalb Sekunden Schaden ueberstehen.
   const net = Math.max(0, incoming - healSupport(w));
-  return w.actor.hp - net * 2 > w.actor.max_hp * .3 && w.actor.hp - incoming * 2.5 > 0;
+  // Ungeheilt muss der Rogue PULL_RAW_SECONDS ueberstehen: die geschaetzte Heilung kann ausfallen (Cooldown, Mana, der Priest heilt auch andere).
+  // 2,5 s liessen vier Hawks (je ca. 420 Schaden/s) auf einmal zu; bei schwachen Gegnern (Bats, Krabben) greift die Grenze nie.
+  return w.actor.hp - net * 2 > w.actor.max_hp * .3 && w.actor.hp - incoming * PULL_RAW_SECONDS > 0;
 }
 /** Heilung pro Sekunde, mit der ein Priest in Reichweite den Akteur voraussichtlich versorgt (konservativ: halbe Leistung). */
 export function healSupport(w: SkillWorld): number {
