@@ -79,17 +79,26 @@ export function createGearService(root: string, data: string, port = 3010) {
   async function dangerSample() {
     try {
       const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, unknown>;
+      const before = new Set(dangerousMonsters(dangerDb ?? readDanger()));
       dangerDb = observeDanger(dangerDb ?? readDanger(), state, Date.now());
+      // Rueckzug: wird das aktuelle Farmziel gerade gefaehrlich (erster Tod), nicht auf den 5-Minuten-Takt und die Abkuehlzeit warten.
+      const target = String((state as { partyFarmingMonsterType?: string }).partyFarmingMonsterType || "");
+      if (target && !before.has(target) && dangerousMonsters(dangerDb).includes(target) && Date.now() - lastRetreatAt > 60_000) {
+        lastRetreatAt = Date.now();
+        note("retreat", { monster: target, why: "Tod beim Farmen: Ziel gesperrt, Gruppe wird zurueckgeholt" });
+        void drive(true);
+      }
       if (++dangerTicks % 6 === 0) writeJson(dangerFile, dangerDb);
     } catch { /* Host noch nicht bereit */ }
   }
   let dangerTicks = 0;
+  let lastRetreatAt = 0;
   setInterval(() => void dangerSample(), 10_000).unref();
   const blockedNow = (): string[] => [...Object.entries(readBlack()).filter(([, until]) => until > Date.now()).map(([id]) => id), ...dangerousMonsters(dangerDb ?? readDanger())];
   const tries = new Map<string, number>();
   let lastSwitchAt = 0;
   const note = (evt: string, extra: Record<string, unknown> = {}) => { try { appendFileSync(farmLog, JSON.stringify({ t: new Date().toISOString(), evt, ...extra }) + "\n"); } catch { /* Protokoll ist optional */ } };
-  async function drive() {
+  async function drive(urgent = false) {
     try {
       const farm = load().farm;
       if (!farm.enabled || farm.dryRun) { rmSync(holdFile, { force: true }); return; }
@@ -113,7 +122,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       const hist = readCrowd();
       const alt = crowdNow && crowdedLongEnough(hist, crowdNow.areaId, nowMs) ? pickAlternative(state as Record<string, any>, decision.choice.monsterId, hist, nowMs, crowdNow.areaId) : null;
       if (alt) note("crowd", { monster: decision.choice.monsterId, from: crowdNow!.areaId, to: `${alt.map}:${alt.x},${alt.y}`, level: alt.level, players: crowdNow!.players.length });
-      const plan = planMove(state, decision.choice, nowMs, lastSwitchAt, alt ? { x: alt.x, y: alt.y, map: alt.map } : null);
+      const plan = planMove(state, decision.choice, nowMs, lastSwitchAt, alt ? { x: alt.x, y: alt.y, map: alt.map } : null, { urgent });
       if (plan.kind !== "move" && plan.kind !== "relocate") { if (plan.kind !== "stay") note(plan.kind, { why: plan.why, monster: decision.choice.monsterId }); return; }
       const headers = { "Content-Type": "application/json", Origin: base };
       if (plan.kind === "move") await fetch(`${base}/party-api/focus`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, monsterFocus: [plan.monsterId] }) });

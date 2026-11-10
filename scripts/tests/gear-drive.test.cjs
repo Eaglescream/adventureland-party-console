@@ -63,3 +63,10 @@ test('Monster ohne Farm-Area in der Konsole: kein Befehl, klare Meldung', () => 
   const p = planMove(base({ monsterChoices: [{ id: 'other', locations: [], spawnRecords: [] }] }), choice, NOW, 0);
   assert.equal(p.kind, 'nospawn');
 });
+
+test('Rueckzug aus Gefahr (urgent) ignoriert die Abkuehlzeit, ein normaler Wechsel nicht', () => {
+  const normal = planMove(base(), choice, NOW, NOW - 60_000);
+  assert.equal(normal.kind, 'cooldown');
+  const urgent = planMove(base(), choice, NOW, NOW - 60_000, null, { urgent: true });
+  assert.ok(['move', 'relocate'].includes(urgent.kind), urgent.kind);
+});

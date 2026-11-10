@@ -113,11 +113,11 @@ test('Kooperatives Monster mit niedrigem Angriff (Phoenix) ist eine Quelle, ein 
   const m = (id, hp, attack, extra = {}) => ({ id, hp, definition: { hp, attack, respawn: 32, ...extra }, spawnRecords: [{ map: 'main', count: 1 }] });
   const route = (monster) => createRouter({
     drops: () => [{ monsterId: monster, rate: 0.12 }],
-    bestiary: new Map([['phoenix', m('phoenix', 160000, 125, { cooperative: true })], ['hardcoop', m('hardcoop', 160000, 900, { cooperative: true })], ['boss', m('boss', 160000, 125, { special: true })]]),
+    bestiary: new Map([['softcoop', m('softcoop', 160000, 125, { cooperative: true })], ['hardcoop', m('hardcoop', 160000, 900, { cooperative: true })], ['boss', m('boss', 160000, 125, { special: true })]]),
     craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6,
   })('earring', 10);
-  assert.equal(route('phoenix').kind, 'drop');
-  assert.equal(route('phoenix').targets[0].monsterId, 'phoenix');
+  assert.equal(route('softcoop').kind, 'drop');
+  assert.equal(route('softcoop').targets[0].monsterId, 'softcoop');
   assert.notEqual(route('hardcoop').kind, 'drop');
   assert.notEqual(route('boss').kind, 'drop');
 });
@@ -134,4 +134,20 @@ test('WTB-Auftrag ist keine verlaessliche Quelle: eine machbare Craft-Route geht
   assert.equal(mk(false)('boots', 3).kind, 'market', 'ein echtes Angebot bleibt billiger');
   const only = createRouter({ drops: () => [], bestiary: new Map(), craft: {}, shopPrice: () => null, dps: 1, luck: 100, rollers: 1, goldPerHour: 1e6, marketPrice: () => ({ gold: 5, level: 0, label: 'WTB-Auftrag:' }) });
   assert.equal(only('x', 1).kind, 'market', 'ohne Alternative bleibt der WTB');
+});
+
+test('Phoenix und Tinyp sind nie Quelle: die Konsole nimmt sie als Farmziel nicht an (HTTP 400)', () => {
+  for (const id of ['phoenix', 'tinyp']) {
+    const r = createRouter({ drops: () => [{ monsterId: id, rate: 0.12 }], bestiary: new Map([[id, { id, hp: 160000, definition: { hp: 160000, attack: 125, respawn: 32 }, spawnRecords: [{ map: 'main', count: 1 }] }]]),
+      craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6 })('earring', 10);
+    assert.notEqual(r.kind, 'drop', id);
+  }
+});
+
+test('Phoenix und Tinyp sind nie Quelle: die Konsole nimmt sie als Farmziel nicht an (HTTP 400)', () => {
+  for (const id of ['phoenix', 'tinyp']) {
+    const r = createRouter({ drops: () => [{ monsterId: id, rate: 0.12 }], bestiary: new Map([[id, { id, hp: 160000, definition: { hp: 160000, attack: 125, respawn: 32 }, spawnRecords: [{ map: 'main', count: 1 }] }]]),
+      craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6 })('earring', 10);
+    assert.notEqual(r.kind, 'drop', id);
+  }
 });

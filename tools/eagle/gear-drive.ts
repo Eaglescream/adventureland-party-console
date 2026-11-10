@@ -18,7 +18,7 @@ export function spawnFor(state: AnyObj, monsterId: string, mapId?: string): AnyO
   return (preferred.length ? preferred : recs).sort((a, b) => (b.count || 0) - (a.count || 0))[0] || null;
 }
 
-export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: string } | null, now: number, lastSwitchAt: number, avoid?: { x: number; y: number; map: string } | null): MovePlan {
+export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: string } | null, now: number, lastSwitchAt: number, avoid?: { x: number; y: number; map: string } | null, opts: { urgent?: boolean } = {}): MovePlan {
   if (!choice) return { kind: "none", why: "nichts zu farmen" };
   const leader: string | undefined = state.leader || undefined;
   const lead: AnyObj = (leader && state.characters?.[leader]) || {};
@@ -62,6 +62,6 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
     if (inside || since < RELOCATE_AFTER_MS) return { kind: "stay", why: "Gruppe jagt das Ziel bereits", leader, monsterId: choice.monsterId };
     return { kind: "relocate", why: "Gruppe steht nicht im Spawngebiet", leader, monsterId: choice.monsterId, location };
   }
-  if (lastSwitchAt && since < COOLDOWN_MS) return { kind: "cooldown", why: `Abkuehlzeit (${Math.round(since / 1000)} s)`, leader, monsterId: choice.monsterId };
+  if (lastSwitchAt && since < COOLDOWN_MS && !opts.urgent) return { kind: "cooldown", why: `Abkuehlzeit (${Math.round(since / 1000)} s)`, leader, monsterId: choice.monsterId };
   return { kind: "move", why: `wechsle von ${current || "nichts"} zu ${choice.monsterId}`, leader, monsterId: choice.monsterId, location };
 }
