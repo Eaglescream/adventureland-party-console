@@ -94,7 +94,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -136,6 +136,7 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
       return bid && !bid.standSuppressed && bidPrice > 0 && Number(bid.quantity) > 0 ? { gold: bidPrice, level: 0, label: "WTB-Auftrag:" } : null;
     },
     // Nur ueber Event, Dungeon, Exchange oder Token zu bekommen (Angaben des Nutzers, Token-Kosten aus G.tokens): wird angezeigt, nicht als Farmweg gerechnet.
+    exclude: (id) => (opts.exclude || []).includes(id),
     special: (item) => {
       const fixed = SPECIAL_ITEMS[item];
       const tokens: string[] = [];

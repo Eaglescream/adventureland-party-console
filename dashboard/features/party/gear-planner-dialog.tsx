@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SpriteCrop } from "./sprite-crop";
+import { GearBlockedMobs } from "./gear-blocked-mobs";
 import {
   DOLL_ORDER, SLOT_KEYS, SLOT_LABEL, SLOT_TYPES, callGear, effectiveWish, slotState,
   fetchNeeds, formatHours, type NeedsData, type CatalogEntry, type CharacterInfo, type GearData, type GearPlan, type Issue, type SlotKey, type SlotState, type SlotWish,
@@ -189,6 +190,7 @@ export function GearPlannerDialog({ open, onOpenChange, characters, catalog }: {
                   )}
                 </>
               )}
+              <GearBlockedMobs open={open} />
             </div>
             <div className="min-h-0 overflow-y-auto pl-1">
               <p className="mb-1 font-mono text-[10px] uppercase text-emerald-300">Characters</p>

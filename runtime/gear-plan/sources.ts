@@ -49,6 +49,8 @@ export interface RouterInput {
   seasonal?: (item: string) => string | null;
   /** Teile, die es nur ueber Event, Dungeon, Exchange oder Hunt gibt: kein berechneter Farmweg, der Weg steht als Text. */
   special?: (item: string) => { text: string } | null;
+  /** Gesperrte Monster (Tod beim Farmen, Sperrliste): sie zaehlen nicht als Quelle, die Route weicht auf das naechstbeste aus. */
+  exclude?: (monsterId: string) => boolean;
   /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
   parallel?: number;
   /** Anteil der theoretischen Respawn-Rate, der real erreicht wird. Standard 0,48 (gemessen: Tiny Crab 5,75 von 12 Kills/s). */
@@ -100,6 +102,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     let best: Route = NO_ROUTE;
     let excluded: { rate: number; text: string } | null = null;
     for (const d of rows) {
+      if (d.monsterId && input.exclude?.(d.monsterId)) continue;
       const m = input.bestiary.get(d.monsterId!);
       const kph = m && !isBoss(m) ? killsPerHour(d.monsterId!, d.sourceType === "zone" ? d.mapId : undefined) : 0;
       const perKill = Math.min(1, d.rate * (input.luck / 100) * input.rollers); // jeder Kaempfer wuerfelt selbst

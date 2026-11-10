@@ -167,3 +167,15 @@ test('Event-/Dungeon-/Exchange-Teile: kein erfundener Farmweg, der Weg steht als
   assert.equal(mk()('other', 1).kind, 'drop', 'normale Teile bleiben unveraendert');
   assert.equal(mk({ marketPrice: () => ({ gold: 5e6, level: 0 }) })('ecape', 1).kind, 'market', 'ein Marktangebot bleibt ein Weg');
 });
+
+test('Gesperrte Monster (Tod, Sperrliste) fallen aus der Routenwahl: der Belt weicht auf das naechstbeste Monster aus', () => {
+  const mk = (exclude) => createRouter({
+    drops: () => [{ monsterId: 'mummy', rate: 0.0028, mapId: 'town', sourceType: 'zone' }, { monsterId: 'worm', rate: 0.00002, mapId: 'town', sourceType: 'zone' }],
+    bestiary: new Map([['mummy', { ...mon('mummy', 12000, 420), spawnRecords: [{ map: 'town', count: 8 }] }], ['worm', { ...mon('worm', 2200, 360), spawnRecords: [{ map: 'town', count: 8 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 3668, luck: 338, rollers: 3, goldPerHour: 1e6, ...(exclude ? { exclude } : {}),
+  })('belt', 10);
+  assert.equal(mk().targets[0].monsterId, 'mummy');
+  const r = mk((id) => id === 'mummy');
+  assert.equal(r.kind, 'zone'); assert.equal(r.targets[0].monsterId, 'worm');
+  assert.equal(mk(() => true).kind, 'none', 'ohne zulaessiges Monster keine Route');
+});

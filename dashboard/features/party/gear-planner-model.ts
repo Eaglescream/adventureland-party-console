@@ -94,3 +94,13 @@ export function formatHours(hours: number | null): string {
   if (hours < 100) return `${hours.toFixed(1)} h`;
   return `${Math.round(hours).toLocaleString("en-US")} h`;
 }
+
+export interface BlockedMob { id: string; name: string; reason: "danger" | "blocked"; detail: string; until?: number }
+export async function fetchBlocked(unblock?: string): Promise<BlockedMob[]> {
+  const response = await fetch("/eagle/gear-blocked", unblock
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: unblock }) }
+    : undefined);
+  const json = (await response.json()) as { blocked?: BlockedMob[]; error?: string };
+  if (!response.ok) throw new Error(json.error || `HTTP ${response.status}`);
+  return json.blocked || [];
+}

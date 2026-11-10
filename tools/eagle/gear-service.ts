@@ -19,6 +19,7 @@ import { planMove } from "./gear-drive.ts";
 import { appendFileSync, rmSync } from "node:fs";
 import { chooseFarmTarget } from "../../runtime/gear-plan/farm.ts";
 import { observeDanger, dangerView, dangerousMonsters, type DangerDb } from "../../runtime/gear-plan/danger.ts";
+import { blockedList, unblockMonster } from "../../runtime/gear-plan/blocked.ts";
 import { addWindow, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { addSample, type RateLedger } from "../../runtime/gear-plan/rates.ts";
 
@@ -64,7 +65,7 @@ export function createGearService(root: string, data: string, port = 3010) {
   setInterval(() => void sample(), 600_000).unref();
   async function computeNeeds() {
     const view = describe(load(), { items: gameItems() }) as { presets: { plan: GearPlan }[]; plans: { plan: GearPlan }[]; assignments: Assignment[]; farm: { maxHoursPerItem: number } };
-    return liveNeeds({ root, data, base: `http://127.0.0.1:${port}`, plans: [...view.presets, ...view.plans].map((e) => e.plan), assignments: view.assignments, maxHoursPerItem: view.farm.maxHoursPerItem, ledger: readLedger(), kills: readKills() });
+    return liveNeeds({ root, data, base: `http://127.0.0.1:${port}`, exclude: blockedNow(), plans: [...view.presets, ...view.plans].map((e) => e.plan), assignments: view.assignments, maxHoursPerItem: view.farm.maxHoursPerItem, ledger: readLedger(), kills: readKills() });
   }
   // Farm-Treiber: nur bei enabled && !dryRun. Haelt "XP optimized" zurueck, solange es etwas zu farmen gibt (Datei gear-farm-hold.json).
   const holdFile = path.join(data, "gear-farm-hold.json");
@@ -309,6 +310,22 @@ export function createGearService(root: string, data: string, port = 3010) {
   }
   return {
     async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+      if (pathname === "/eagle/gear-blocked") {
+        res.setHeader("Content-Type", "application/json");
+        try {
+          if (req.method === "POST") {
+            const id = String((await body(req)).id || "");
+            if (!/^[a-z0-9_]+$/i.test(id)) { res.statusCode = 400; res.end(JSON.stringify({ error: "invalid monster id" })); return true; }
+            const next = unblockMonster(dangerDb ?? readDanger(), readBlack(), id);
+            dangerDb = next.danger; writeJson(dangerFile, next.danger); writeJson(blackFile, next.black); tries.delete(id);
+            note("unblock", { monster: id, why: "von Hand entsperrt" });
+          }
+          const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as { bestiaryCatalog?: { id: string; name?: string }[] };
+          const names = new Map((state.bestiaryCatalog || []).map((m) => [m.id, m.name || m.id] as [string, string]));
+          res.end(JSON.stringify({ blocked: blockedList(dangerDb ?? readDanger(), readBlack(), names, Date.now()) }));
+        } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
+        return true;
+      }
       if (pathname === "/eagle/gear-danger") {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(dangerView(dangerDb ?? readDanger())));
