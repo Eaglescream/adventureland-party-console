@@ -1,5 +1,5 @@
 // Gesperrte Monster fuer die Anzeige im Gearplaner: Tode beim Farmen (danger.ts) und die Sperrliste (gear-farm-black.json). Rein, ohne Netz.
-import type { DangerDb } from "./danger.ts";
+import { isDangerous, recentDeaths, type DangerDb } from "./danger.ts";
 
 export interface BlockedEntry {
   id: string; name: string;
@@ -15,9 +15,9 @@ export function blockedList(danger: DangerDb, black: Record<string, number>, nam
   const seen = new Set<string>();
   for (const [id, rec] of Object.entries(danger)) {
     const dead = Object.entries(rec.chars).filter(([, c]) => c.deaths > 0);
-    if (!dead.length) continue;
+    if (!dead.length || !isDangerous(rec, now)) continue;
     const total = dead.reduce((s, [, c]) => s + c.deaths, 0);
-    out.push({ id, name: names.get(id) || id, reason: "danger", detail: `${total} deaths (${dead.map(([n, c]) => `${n} ${c.deaths}`).join(", ")})` });
+    out.push({ id, name: names.get(id) || id, reason: "danger", detail: `${rec.deathAt ? `${recentDeaths(rec, now)} deaths in the last hour, ${total} in total` : `${total} deaths`} (${dead.map(([n, c]) => `${n} ${c.deaths}`).join(", ")})` });
     seen.add(id);
   }
   for (const [id, until] of Object.entries(black)) {

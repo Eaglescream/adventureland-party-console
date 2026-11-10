@@ -18,7 +18,7 @@ import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
 import { planMove } from "./gear-drive.ts";
 import { appendFileSync, rmSync } from "node:fs";
 import { chooseFarmTarget } from "../../runtime/gear-plan/farm.ts";
-import { observeDanger, dangerView, dangerousMonsters, type DangerDb } from "../../runtime/gear-plan/danger.ts";
+import { observeDanger, dangerView, dangerousMonsters, dangerTarget, type DangerDb } from "../../runtime/gear-plan/danger.ts";
 import { blockedList, unblockMonster } from "../../runtime/gear-plan/blocked.ts";
 import { addWindow, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { addSample, type RateLedger } from "../../runtime/gear-plan/rates.ts";
@@ -82,11 +82,11 @@ export function createGearService(root: string, data: string, port = 3010) {
       const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, unknown>;
       const before = new Set(dangerousMonsters(dangerDb ?? readDanger()));
       dangerDb = observeDanger(dangerDb ?? readDanger(), state, Date.now());
-      // Rueckzug: wird das aktuelle Farmziel gerade gefaehrlich (erster Tod), nicht auf den 5-Minuten-Takt und die Abkuehlzeit warten.
-      const target = String((state as { partyFarmingMonsterType?: string }).partyFarmingMonsterType || "");
+      // Rueckzug: wird das aktuelle Farmziel gerade gefaehrlich (dritter Tod innerhalb einer Stunde, auch bei der Phoenix-Patrouille), nicht auf den 5-Minuten-Takt und die Abkuehlzeit warten.
+      const target = dangerTarget(state as Record<string, unknown>);
       if (target && !before.has(target) && dangerousMonsters(dangerDb).includes(target) && Date.now() - lastRetreatAt > 60_000) {
         lastRetreatAt = Date.now();
-        note("retreat", { monster: target, why: "Tod beim Farmen: Ziel gesperrt, Gruppe wird zurueckgeholt" });
+        note("retreat", { monster: target, why: "Zu viele Tode beim Farmen (3 pro Stunde): Ziel gesperrt, Gruppe wird zurueckgeholt" });
         void drive(true);
       }
       if (++dangerTicks % 6 === 0) writeJson(dangerFile, dangerDb);

@@ -3,9 +3,12 @@
 type AnyObj = Record<string, any>;
 
 export interface CharDanger { loss: number; maxDrop: number; minPct: number; deaths: number; seconds: number }
-export interface MonsterDanger { seconds: number; chars: Record<string, CharDanger>; lastAt: number }
+/** deathAt: Zeitpunkte aller Tode der Gruppe bei diesem Monster (hoechstens 24 h). Aeltere Eintraege ohne Zeitpunkte zaehlen als Altbestand. */
+export interface MonsterDanger { seconds: number; chars: Record<string, CharDanger>; lastAt: number; deathAt?: number[] }
 export type DangerDb = Record<string, MonsterDanger>;
 
+/** Gesperrt wird ein Monster ab so vielen Toden der Gruppe innerhalb einer Stunde (Wert vom Nutzer: 3). */
+export const DEATHS_PER_HOUR = 3;
 export const MAX_GAP_MS = 60_000; // laengere Luecken (Neustart, Pause) zaehlen nicht
 const last = new Map<string, { at: number; hp: number; rip: boolean; monster: string }>();
 
@@ -26,7 +29,7 @@ export function observeDanger(db: DangerDb, state: AnyObj, now: number): DangerD
     const d = (rec.chars[name] ??= blank());
     const dt = (now - before.at) / 1000;
     d.seconds += dt;
-    if (!before.rip && c.rip) d.deaths++;
+    if (!before.rip && c.rip) { d.deaths++; rec.deathAt = [...(rec.deathAt || []).filter((t) => now - t < 24 * 3600_000), now]; }
     if (!c.rip && before.hp > c.hp && !before.rip) { const drop = before.hp - c.hp; d.loss += drop; d.maxDrop = Math.max(d.maxDrop, drop); }
     if (!c.rip) d.minPct = Math.min(d.minPct, Math.round(100 * c.hp / c.max_hp));
     rec.lastAt = now;
@@ -35,20 +38,31 @@ export function observeDanger(db: DangerDb, state: AnyObj, now: number): DangerD
   return next;
 }
 
-/** Monster, bei denen schon jemand gestorben ist: der Planer waehlt sie nicht. */
-export function dangerousMonsters(db: DangerDb): string[] {
-  return Object.entries(db).filter(([, r]) => Object.values(r.chars).some((c) => c.deaths > 0)).map(([id]) => id);
+/** Das Ziel, bei dem gerade gemessen wird (wie in observeDanger). */
+export function dangerTarget(state: AnyObj): string { return String(state.partyFarmingMonsterType || (state.monsterFocus || [])[0] || ""); }
+
+const groupDeaths = (r: MonsterDanger) => Object.values(r.chars).reduce((s, c) => s + c.deaths, 0);
+/** Tode der Gruppe in der letzten Stunde (nur mit Zeitpunkten). */
+export function recentDeaths(r: MonsterDanger, now: number): number { return (r.deathAt || []).filter((t) => now - t < 3600_000).length; }
+/** Gefaehrlich: mindestens DEATHS_PER_HOUR Tode in der letzten Stunde; Altbestand ohne Zeitpunkte ab so vielen Toden insgesamt. */
+export function isDangerous(r: MonsterDanger, now: number): boolean {
+  return r.deathAt ? recentDeaths(r, now) >= DEATHS_PER_HOUR : groupDeaths(r) >= DEATHS_PER_HOUR;
+}
+
+/** Monster mit zu vielen Toden: der Planer waehlt sie nicht. */
+export function dangerousMonsters(db: DangerDb, now: number = Date.now()): string[] {
+  return Object.entries(db).filter(([, r]) => isDangerous(r, now)).map(([id]) => id);
 }
 
 /** Anzeige: Schaden je Sekunde fuer die Gruppe und jede Figur. */
-export function dangerView(db: DangerDb) {
+export function dangerView(db: DangerDb, now: number = Date.now()) {
   const out: Record<string, { seconds: number; dangerous: boolean; group: { dps: number; loss: number; deaths: number; maxDrop: number }; perChar: Record<string, CharDanger & { dps: number }> }> = {};
   for (const [id, r] of Object.entries(db)) {
     const chars = Object.entries(r.chars);
     const loss = chars.reduce((s, [, c]) => s + c.loss, 0);
     const secs = Math.max(1, ...chars.map(([, c]) => c.seconds));
     out[id] = {
-      seconds: Math.round(secs), dangerous: chars.some(([, c]) => c.deaths > 0),
+      seconds: Math.round(secs), dangerous: isDangerous(r, now),
       group: { dps: loss / secs, loss, deaths: chars.reduce((s, [, c]) => s + c.deaths, 0), maxDrop: Math.max(0, ...chars.map(([, c]) => c.maxDrop)) },
       perChar: Object.fromEntries(chars.map(([n, c]) => [n, { ...c, dps: c.seconds ? c.loss / c.seconds : 0 }])),
     };
