@@ -84,3 +84,10 @@ test('Wechsel weg vom Phoenix beendet die Patrouille (navigate-to-monster stoppt
   assert.equal(p.kind, 'move'); assert.equal(p.navigate, true);
   assert.equal(planMove(base({ monsterFocus: ['snake'] }), choice, NOW, 0).navigate, undefined);
 });
+
+test('Phoenix-Patrouille haelt den Treiber nicht fest: anderes Ziel darf wechseln, bei Phoenix bleibt er', () => {
+  const patrolState = (extra = {}) => ({ ...base({ activeConvoy: { epoch: NOW, purpose: 'phoenix-patrol' }, phoenixRouteOrder: ['a', 'b', 'c', 'd', 'e'], ...extra }) });
+  assert.notEqual(planMove(patrolState(), choice, NOW, 0).kind, 'busy');
+  assert.equal(planMove(patrolState(), { monsterId: 'phoenix' }, NOW, 0).kind, 'stay');
+  assert.equal(planMove(base({ activeConvoy: { epoch: NOW, purpose: 'hunt' } }), choice, NOW, 0).kind, 'busy');
+});

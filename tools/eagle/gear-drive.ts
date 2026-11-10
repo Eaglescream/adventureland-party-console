@@ -25,7 +25,9 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
   const leader: string | undefined = state.leader || undefined;
   const lead: AnyObj = (leader && state.characters?.[leader]) || {};
   const fresh = (x: AnyObj | null | undefined) => x && !(x.epoch && now - x.epoch > 20 * 60_000);
-  const busy = fresh(state.activeConvoy) || lead.activeEvent || lead.activeEventId || state.monsterHunt || lead.dungeon?.cave || lead.rip;
+  // Die eigene Phoenix-Patrouille ist ein Konvoi, der sich Region fuer Region erneuert; sie haelt den Treiber nicht fest (sonst wechselt er nie mehr weg).
+  const patrol = state.activeConvoy?.purpose === "phoenix-patrol";
+  const busy = (fresh(state.activeConvoy) && !patrol) || lead.activeEvent || lead.activeEventId || state.monsterHunt || lead.dungeon?.cave || lead.rip;
   if (!leader) return { kind: "busy", why: "kein Anfuehrer" };
   const members: string[] = lead.gameParty || [];
   if (members.length < 2) return { kind: "tooFew", why: "weniger als 2 Kaempfer in der Gruppe", leader };
@@ -33,7 +35,7 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
   if (choice.monsterId === "phoenix") {
     const order = state.phoenixRouteOrder as string[] | undefined;
     if (!Array.isArray(order) || order.length !== 5) return { kind: "nospawn", why: "keine gespeicherte Phoenix-Route (fuenf Regionen) in der Konsole", leader, monsterId: "phoenix" };
-    if (state.phoenixPatrolActive) return { kind: "stay", why: "Phoenix-Patrouille laeuft bereits", leader, monsterId: "phoenix" };
+    if (state.phoenixPatrolActive || patrol) return { kind: "stay", why: "Phoenix-Patrouille laeuft bereits", leader, monsterId: "phoenix" };
     if (lastSwitchAt && now - lastSwitchAt < COOLDOWN_MS && !opts.urgent) return { kind: "cooldown", why: `Abkuehlzeit (${Math.round((now - lastSwitchAt) / 1000)} s)`, leader, monsterId: "phoenix" };
     return { kind: "move", why: "Phoenix-Patrouille starten", leader, monsterId: "phoenix", navigate: true, order: order.slice() };
   }
