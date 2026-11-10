@@ -3,9 +3,8 @@ export function liveCharacter<T extends { name: string }>(selected: T | null, ch
 }
 
 export function displayRunSpeed(character: { ctype: string; speed?: number; unrestrictedSpeed?: number | null; standOpen?: boolean }): number | null {
-  if (character.ctype === "merchant") {
-    if (typeof character.unrestrictedSpeed === "number" && Number.isFinite(character.unrestrictedSpeed)) return character.unrestrictedSpeed;
-    if (character.standOpen) return null;
-  }
+  // Das gemeldete Tempo kann durch Konvoi-Bremse (cruise) gedeckelt sein; angezeigt wird das ungedeckelte, wenn es bekannt ist.
+  if (typeof character.unrestrictedSpeed === "number" && Number.isFinite(character.unrestrictedSpeed)) return character.unrestrictedSpeed;
+  if (character.ctype === "merchant" && character.standOpen) return null;
   return character.speed ?? null;
 }

@@ -2960,7 +2960,7 @@
       frequency: Number(character.frequency) || 0,
       range: Number(character.range) || 0,
       speed: character.speed,
-      unrestrictedSpeed: character.ctype === "merchant" ? unrestrictedRunSpeed() : null,
+      unrestrictedSpeed: unrestrictedRunSpeed(),
       armor: Number(character.armor) || 0,
       resistance: Number(character.resistance) || 0,
       str: Number(character.str) || 0,
