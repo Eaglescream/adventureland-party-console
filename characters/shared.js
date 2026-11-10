@@ -17605,6 +17605,35 @@
       return after <= KITE_LEASH || after < outside(character.x, character.y);
     } catch (_) { return true; }
   }
+  // Ausweichen lohnt nur, wenn der Angreifer gefaehrlich ist. Bei Mobs, die ein Treffer von uns toetet, und bei schwachen Mobs (kleiner Schaden
+  // in den naechsten 2 Sekunden, HP ueber 60 %) bleibt die Figur stehen und kaempft, statt um den Mob zu kreisen und vom Spot wegzudriften.
+  // Fehlen Werte, wird wie bisher ausgewichen.
+  var KITE_WEAK_SHARE = 0.1, KITE_SAFE_HEALTH = 0.6, KITE_LOOKAHEAD_S = 2;
+  function kiteWorthwhile(attacker) {
+    try {
+      var mult = typeof damage_multiplier === "function" ? damage_multiplier : null;
+      if (!mult || !attacker) return true;
+      var def = (G.monsters && G.monsters[attacker.mtype]) || {};
+      var hp = Number(attacker.hp), mine = Number(character.attack);
+      var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
+      var theirs = Number(type === "magical" ? (attacker.resistance != null ? attacker.resistance : def.resistance) : (attacker.armor != null ? attacker.armor : def.armor)) || 0;
+      if (isFinite(hp) && isFinite(mine) && mine > 0 && hp <= mine * 0.9 * mult(theirs)) return false;
+      var incoming = 0;
+      var all = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; });
+      for (var i = 0; i < all.length; i++) {
+        var m = all[i];
+        if (!m || m.type !== "monster" || !m.visible || m.dead || m.target !== character.name) continue;
+        var md = (G.monsters && G.monsters[m.mtype]) || {};
+        var atk = Number(m.attack != null ? m.attack : md.attack), freq = Number(m.frequency != null ? m.frequency : md.frequency);
+        if (!isFinite(atk) || !isFinite(freq)) return true;
+        var defense = (m.damage_type || md.damage_type) === "magical" ? character.resistance : character.armor;
+        incoming += atk * freq * mult(Number(defense) || 0) * 1.1;
+      }
+      var max = Number(character.max_hp), cur = Number(character.hp);
+      if (!isFinite(max) || max <= 0 || !isFinite(cur)) return true;
+      return !(cur / max > KITE_SAFE_HEALTH && incoming * KITE_LOOKAHEAD_S < max * KITE_WEAK_SHARE);
+    } catch (_) { return true; }
+  }
   async function kiteIfNeeded(target) {
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
@@ -17614,6 +17643,7 @@
       }).sort(function (a, b) { return combatDistance(a) - combatDistance(b); })[0];
     if (!attacker || attacker.dead) { kiteState.targetId = null; return false; }
     if (target && (target.id === attacker.id || eventBossMovement(target)) && !is_in_range(target) && await approachCombatTarget(target)) return true;
+    if (!kiteWorthwhile(attacker)) { kiteState.targetId = null; return false; }
     if (kiteState.targetId !== attacker.id) { kiteState.targetId = attacker.id; kiteState.direction = 1; }
     var dx = character.x - attacker.x, dy = character.y - attacker.y;
     var radius = Math.hypot(dx, dy), angle = Math.atan2(dy, dx);

@@ -1,0 +1,32 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {namedFunction}=require('./helpers/named-function.cjs');
+const source=fs.readFileSync('characters/shared.js','utf8');
+const dm=(d)=>Math.max(0.05,1-Math.min(100,Math.max(0,d))*0.001);
+function ctx({hp=5000,attack=900,mobs=[]}={}){
+ const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,target:'Us',mtype:'x',...m};});
+ const c=vm.createContext({damage_multiplier:dm,KITE_WEAK_SHARE:0.1,KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:2,
+  G:{monsters:{x:{}},classes:{rogue:{damage_type:'physical'}}},character:{name:'Us',ctype:'rogue',hp,max_hp:5000,attack,armor:100,resistance:100},parent:{entities}});
+ vm.runInContext(namedFunction(source,'kiteWorthwhile'),c);return c;
+}
+const strong={hp:100000,attack:3000,frequency:1,armor:0,resistance:0};
+test('Mob, den ein Treffer toetet: kein Ausweichen',()=>{
+ const m={hp:300,attack:3000,frequency:1,armor:0,resistance:0};assert.equal(ctx({mobs:[m]}).kiteWorthwhile(m),false);
+});
+test('Schwacher Mob bei guter Gesundheit: kein Ausweichen',()=>{
+ const m={hp:100000,attack:40,frequency:1,armor:0,resistance:0};assert.equal(ctx({mobs:[m]}).kiteWorthwhile(m),false);
+});
+test('Gefaehrlicher Mob: Ausweichen bleibt',()=>{assert.equal(ctx({mobs:[strong]}).kiteWorthwhile(strong),true);});
+test('Viele schwache Mobs zusammen koennen gefaehrlich werden',()=>{
+ const m={hp:100000,attack:300,frequency:1,armor:0,resistance:0};assert.equal(ctx({mobs:[m,m,m,m,m]}).kiteWorthwhile(m),true);
+});
+test('Schwacher Mob, aber Figur unter 60 % HP: Ausweichen bleibt',()=>{
+ const m={hp:100000,attack:40,frequency:1,armor:0,resistance:0};assert.equal(ctx({hp:2500,mobs:[m]}).kiteWorthwhile(m),true);
+});
+test('Fehlende Werte: wie bisher ausweichen',()=>{
+ const m={hp:100000,attack:NaN,frequency:1,armor:0,resistance:0};assert.equal(ctx({mobs:[m]}).kiteWorthwhile(m),true);
+ const c=ctx({mobs:[strong]});c.damage_multiplier=undefined;vm.runInContext('damage_multiplier=undefined',c);assert.equal(c.kiteWorthwhile(strong),true);
+});
+test('kiteIfNeeded fragt kiteWorthwhile vor dem Kreisen',()=>{
+ const body=namedFunction(source,'kiteIfNeeded');assert.match(body,/kiteWorthwhile\(attacker\)/);
+ assert.ok(body.indexOf('kiteWorthwhile(attacker)')<body.indexOf('kiteLeashOk(point)'));
+});
