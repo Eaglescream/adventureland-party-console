@@ -195,7 +195,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
       const needsNow = await computeNeeds();
-      const steps = planMerchant(ranked(needsNow.rows, state, decide).map((r) => r.row), state, decide, needsNow.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS, bidPrice: (needsNow as { bidPrice?: (item: string) => { price: number; why: string } | null }).bidPrice })
+      const steps = planMerchant(ranked(needsNow.rows, state, decide).map((r) => r.row), state, decide, needsNow.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS, bidPrice: (needsNow as { bidPrice?: (item: string) => { price: number; why: string } | null }).bidPrice, shopSells: (needsNow as { shopSells?: (item: string) => boolean }).shopSells })
         .map((step) => { const req = stepRequest(step); return { step, path: req?.path ?? "/party-api/command", body: step.kind === "unsell" ? ({ type: "unsell", item: step.item } as Record<string, unknown>) : req?.body }; })
         .filter((x): x is { step: typeof x.step; path: string; body: Record<string, unknown> } => !!x.body);
       // Auftragsbuch: ein Schritt laeuft, bis er verschwindet (Fortschritt); erst nach 15 Minuten wird wiederholt, dann gemeldet.

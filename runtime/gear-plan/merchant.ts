@@ -47,7 +47,7 @@ function find(state: AnyObj, merchant: string, name: string, level: number, used
 export const CRAFT_PER_RUN = 3;
 /** Hoechstmenge fuer einen automatisch angelegten Kaufauftrag (WTB) auf ein Grundteil. */
 export const BID_MAX_QTY = 10;
-export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; bidPrice?: (item: string) => { price: number; why: string } | null } = {}): MerchantStep[] {
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; shopSells?: (item: string) => boolean; bidPrice?: (item: string) => { price: number; why: string } | null } = {}): MerchantStep[] {
   const merchant: string | undefined = state.merchantCharacter;
   if (!merchant) return [];
   const out: MerchantStep[] = [];
@@ -156,7 +156,8 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
         // Ein Teil, das weit unter dem Getragenen liegt (z. B. +0 gegen getragenes +7), wird nicht Stufe fuer Stufe bis dorthin hochgezogen:
         // die Versuche verbrauchen die Kaufteile, die der Laden-Pfad (Auto-Upgrade-Regel) fuer andere Charaktere braucht.
         const far = worn - level > 1;
-        if (far && at?.where === "merchant") continue;
+        // Nur Laden-Teile werden geschont (Nachschub gibt es im Laden); ein Drop-Teil wie der Firestaff ist das einzige Exemplar und wird hochgezogen.
+        if (far && at?.where === "merchant" && (!opts.shopSells || opts.shopSells(name))) continue;
         if (at?.where === "merchant" && tiers > 0) {
           const marked = ((state.upgrades?.[merchant] || []) as AnyObj[]).some((m) => m.slot === at.slot);
           used.add(`m:${at.slot}`);
@@ -225,6 +226,19 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
     if (e.status !== "farm" || e.route.kind !== "craft" || !(Number(e.craftNow) > 0) || crafting.has(e.item)) continue;
     const quantity = Math.min(Number(e.craftNow), e.qty, CRAFT_PER_RUN);
     out.push({ kind: "craft", character: merchant, target: e.characters[0] || merchant, item: { name: e.item, level: 0 }, quantity, why: `${quantity}x ${e.item} craften: alle Zutaten sind vorhanden (${e.characters.join(", ")})` });
+  }
+  // Craft-Zutaten aus dem Laden: fehlt einer Craft-Route nur noch, was der NPC verkauft (z. B. Shoes fuer Winged Boots), kauft der Haendler es,
+  // damit der Craft moeglich wird. Solange andere Zutaten fehlen, wird nichts gekauft; offene Kaeufe zaehlen mit.
+  const pendingBuys = new Set<string>(((state.purchases || {})[merchant] || []).map((p: AnyObj) => String(p?.name)));
+  for (const e of shopping) {
+    if (e.status !== "farm" || e.route.kind !== "craft" || Number(e.craftNow) > 0 || !e.needs || !opts.shopSells) continue;
+    const missing = Object.entries(e.needs).map(([id, n]) => [id, n - (e.route.uses?.[id] || 0)] as const).filter(([, n]) => n > 0);
+    if (!missing.length || !missing.every(([id]) => opts.shopSells!(id))) continue;
+    for (const [id, n] of missing) {
+      if (pendingBuys.has(id) || buyMarked.has(`z:${id}`)) continue;
+      buyMarked.add(`z:${id}`);
+      out.push({ kind: "buy", character: merchant, target: e.characters[0] || merchant, item: { name: id }, count: Math.min(n, 10), why: `${id} im Laden kaufen: Zutat fuer ${e.item} (alle anderen Zutaten sind da)` });
+    }
   }
   // Kaufauftrag (WTB) fuer Grundteile, die nur ueber den Markt kommen: nur ohne vorhandenen Auftrag, kleine Menge, mit begruendetem Preis (opts.bidPrice).
   for (const e of shopping) {

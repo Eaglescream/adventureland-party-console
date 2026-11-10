@@ -94,7 +94,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -223,7 +223,8 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const hours = price / gold.value;
     return hours <= BID_MAX_HOURS ? { price, why: `${ref.src} ${Math.round(ref.v).toLocaleString("de-DE")} +10 %, ${hours.toFixed(1)} h Einkommen` } : null;
   };
-  return { ...result, bidPrice, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
+  const shopSells = (item: string): boolean => (Object.values(G.npcs || {}) as AnyObj[]).some((n) => Array.isArray(n?.items) && n.items.includes(item) && Number(G.items?.[item]?.g) > 0);
+  return { ...result, bidPrice, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
 }
 
 /** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */

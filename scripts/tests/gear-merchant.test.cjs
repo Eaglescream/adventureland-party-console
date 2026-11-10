@@ -246,3 +246,27 @@ test('Abheben fuer einen Slot bestaetigt die automatische Bank-Markierung (sonst
   assert.equal(req.path, '/party-api/command');
   assert.equal(req.body.type, 'withdraw'); assert.equal(req.body.removeAutoBankMark, true);
 });
+
+test('Craft-Zutat aus dem Laden: fehlt nur sie, kauft der Haendler sie (damit der Craft moeglich wird)', () => {
+  const { planMerchant, stepRequest } = require('../../runtime/gear-plan/merchant.ts');
+  const entry = (over = {}) => ({ item: 'wingedboots', qty: 3, characters: ['E'], status: 'farm', hours: 1, maxLevel: 0, scrollHours: 0, craftNow: 0,
+    needs: { shoes: 3, feather0: 60 }, route: { kind: 'craft', hours: 1, text: 't', uses: { feather0: 60 } }, ...over });
+  const state = { merchantCharacter: 'M', characters: { M: { items: [] } }, standBids: {}, purchases: {} };
+  const run = (shopping, st = state, shopSells = (i) => i === 'shoes') => planMerchant([], st, undefined, shopping, { shopSells }).filter((s) => s.kind === 'buy');
+  const one = run([entry()]);
+  assert.equal(one.length, 1); assert.deepEqual([one[0].item.name, one[0].count], ['shoes', 3]);
+  assert.deepEqual(stepRequest(one[0]).body.type, 'buy-copy');
+  assert.equal(run([entry({ route: { kind: 'craft', hours: 1, text: 't', uses: { feather0: 40 } } })]).length, 0, 'solange andere Zutaten fehlen, wird nichts gekauft');
+  assert.equal(run([entry({ craftNow: 3 })]).length, 0, 'wenn alles da ist, wird gecraftet statt gekauft');
+  assert.equal(run([entry()], { ...state, purchases: { M: [{ name: 'shoes' }] } }).length, 0, 'ein offener Kauf wird nicht doppelt ausgeloest');
+  assert.equal(run([entry()], state, () => false).length, 0, 'nicht im Laden: kein Kauf');
+});
+
+test('Weit unter dem Getragenen: ein Drop-Teil beim Haendler wird trotzdem hochgezogen, ein Laden-Teil nicht', () => {
+  const { planMerchant } = require('../../runtime/gear-plan/merchant.ts');
+  const row = { character: 'EagleMage', slot: 'mainhand', status: 'upgrade', item: 'firestaff', level: 8, worn: { name: 'firestaff', level: 7 }, stock: { name: 'firestaff', level: 5, count: 1, where: 'M', slot: 4 }, steps: { kind: 'upgrade', feasible: true, copies: 1, scrollHours: 1 } };
+  const state = { merchantCharacter: 'M', characters: { M: { items: [{ slot: 4, item: { name: 'firestaff', level: 5 } }] } }, upgrades: {}, autoUpgradeMarks: {} };
+  const marks = (shopSells) => planMerchant([row], state, undefined, [], { shopSells }).filter((s) => s.kind === 'upgradeMark');
+  assert.equal(marks((i) => i === 'shoes').length, 1);
+  assert.equal(marks(() => true).length, 0);
+});
