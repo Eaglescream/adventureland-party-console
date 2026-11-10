@@ -5,6 +5,8 @@ export interface MovePlan {
   why: string;
   leader?: string; monsterId?: string;
   location?: Record<string, unknown>;
+  /** Umzug ueber /party-api/navigate-to-monster (Phoenix-Patrouille starten oder beenden) statt ueber den Farm-Befehl. */
+  navigate?: boolean; order?: string[];
 }
 type AnyObj = Record<string, any>;
 
@@ -28,6 +30,13 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
   const members: string[] = lead.gameParty || [];
   if (members.length < 2) return { kind: "tooFew", why: "weniger als 2 Kaempfer in der Gruppe", leader };
   if (busy) return { kind: "busy", why: "Anfuehrer beschaeftigt (Event, Konvoi, Hunt, Dungeon oder tot)", leader };
+  if (choice.monsterId === "phoenix") {
+    const order = state.phoenixRouteOrder as string[] | undefined;
+    if (!Array.isArray(order) || order.length !== 5) return { kind: "nospawn", why: "keine gespeicherte Phoenix-Route (fuenf Regionen) in der Konsole", leader, monsterId: "phoenix" };
+    if (state.phoenixPatrolActive) return { kind: "stay", why: "Phoenix-Patrouille laeuft bereits", leader, monsterId: "phoenix" };
+    if (lastSwitchAt && now - lastSwitchAt < COOLDOWN_MS && !opts.urgent) return { kind: "cooldown", why: `Abkuehlzeit (${Math.round((now - lastSwitchAt) / 1000)} s)`, leader, monsterId: "phoenix" };
+    return { kind: "move", why: "Phoenix-Patrouille starten", leader, monsterId: "phoenix", navigate: true, order: order.slice() };
+  }
   const bestiary = (state.bestiaryCatalog || []).find((m: AnyObj) => m.id === choice.monsterId);
   const av = avoid ?? null;
   const legacyRec = av ? bestiary?.spawnRecords?.find((r: AnyObj) => r.map === av.map && r.x === av.x && r.y === av.y && !(r.restrictions || []).length && r.boundary) || spawnFor(state, choice.monsterId, choice.mapId) : spawnFor(state, choice.monsterId, choice.mapId);
@@ -63,5 +72,6 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
     return { kind: "relocate", why: "Gruppe steht nicht im Spawngebiet", leader, monsterId: choice.monsterId, location };
   }
   if (lastSwitchAt && since < COOLDOWN_MS && !opts.urgent) return { kind: "cooldown", why: `Abkuehlzeit (${Math.round(since / 1000)} s)`, leader, monsterId: choice.monsterId };
-  return { kind: "move", why: `wechsle von ${current || "nichts"} zu ${choice.monsterId}`, leader, monsterId: choice.monsterId, location };
+  // Laeuft die Phoenix-Patrouille, beendet nur navigate-to-monster sie sauber.
+  return { kind: "move", why: `wechsle von ${current || "nichts"} zu ${choice.monsterId}`, leader, monsterId: choice.monsterId, location, ...(state.phoenixPatrolActive ? { navigate: true } : {}) };
 }

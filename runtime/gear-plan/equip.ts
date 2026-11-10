@@ -49,10 +49,8 @@ export function betterThanWorn(row: NeedRow): boolean {
   const worn = row.worn;
   // Ein leerer Slot wird immer gefuellt.
   if (!worn) return true;
-  // Compounds: ein hoeher gestuftes Stueck desselben Teils wird ebenfalls angelegt; das abgelegte Stueck geht danach als Zutat zurueck zum Haendler.
-  if (row.steps?.kind === "compound") return worn.name === row.stock.name && row.stock.level > worn.level;
-  // Anderes Teil: nach echtem Kampfwert (swapGain aus den Spielformeln), eine niedrigere Stufe genuegt, wenn sie mehr bringt.
-  // Ohne Wert gilt der Stufenvergleich (ein +0-Teil ersetzt kein getragenes +6). Gleiches Teil nur bei hoeherer Stufe.
-  if (worn.name !== row.stock.name) return typeof row.swapGain === "number" ? row.swapGain > 0 : row.stock.level >= worn.level;
+  // Vorrang des gewollten Teils: ein falsches Getragenes wird ignoriert, jede Stufe des richtigen Teils ersetzt es. Erst danach zaehlt die Stufe.
+  if (worn.name !== row.stock.name) return true;
+  // Gleiches Teil (auch Compounds): nur bei hoeherer Stufe tauschen; das abgelegte Stueck geht danach als Zutat zurueck zum Haendler.
   return row.stock.level > worn.level;
 }

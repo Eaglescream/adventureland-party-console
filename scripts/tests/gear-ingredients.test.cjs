@@ -136,16 +136,21 @@ test('WTB-Auftrag ist keine verlaessliche Quelle: eine machbare Craft-Route geht
   assert.equal(only('x', 1).kind, 'market', 'ohne Alternative bleibt der WTB');
 });
 
-test('Phoenix und Tinyp sind nie Quelle: die Konsole nimmt sie als Farmziel nicht an (HTTP 400)', () => {
-  for (const id of ['phoenix', 'tinyp']) {
+test('Phoenix ist eine Quelle (Patrouille ueber die Konsole)', () => {
+  const r = createRouter({ drops: () => [{ monsterId: 'phoenix', rate: 0.12 }], bestiary: new Map([['phoenix', { id: 'phoenix', hp: 160000, definition: { hp: 160000, attack: 125, respawn: 32, cooperative: true }, spawnRecords: [{ map: 'main', count: 1 }] }]]),
+    craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6 })('earring', 10);
+  assert.equal(r.kind, 'drop');
+});
+test('Tinyp (Fairy) ist nie Quelle: kein regulaerer Farmweg, nur passive Jagd; Phoenix schon (Patrouille)', () => {
+  for (const id of ['tinyp']) {
     const r = createRouter({ drops: () => [{ monsterId: id, rate: 0.12 }], bestiary: new Map([[id, { id, hp: 160000, definition: { hp: 160000, attack: 125, respawn: 32 }, spawnRecords: [{ map: 'main', count: 1 }] }]]),
       craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6 })('earring', 10);
     assert.notEqual(r.kind, 'drop', id);
   }
 });
 
-test('Phoenix und Tinyp sind nie Quelle: die Konsole nimmt sie als Farmziel nicht an (HTTP 400)', () => {
-  for (const id of ['phoenix', 'tinyp']) {
+test('Tinyp (Fairy) ist nie Quelle: kein regulaerer Farmweg, nur passive Jagd; Phoenix schon (Patrouille)', () => {
+  for (const id of ['tinyp']) {
     const r = createRouter({ drops: () => [{ monsterId: id, rate: 0.12 }], bestiary: new Map([[id, { id, hp: 160000, definition: { hp: 160000, attack: 125, respawn: 32 }, spawnRecords: [{ map: 'main', count: 1 }] }]]),
       craft: {}, shopPrice: () => null, dps: 10000, luck: 100, rollers: 3, goldPerHour: 1e6 })('earring', 10);
     assert.notEqual(r.kind, 'drop', id);

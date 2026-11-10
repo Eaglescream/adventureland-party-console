@@ -57,8 +57,8 @@ export interface RouterInput {
 export const COOP_MAX_ATTACK = 300;
 /** Ein eigener Kaufauftrag (WTB) wartet auf Fremde: seine Stunden zaehlen mehrfach, damit eine machbare Craft-/Drop-Route vorgeht. */
 export const WTB_FACTOR = 20;
-/** Die Konsole nimmt diese Monster nicht als Farmziel an (Befehl endet mit HTTP 400): nie als Quelle rechnen. */
-export const UNFARMABLE = new Set(["phoenix", "tinyp"]);
+/** Die Konsole nimmt diese Monster nicht als Farmziel an (Befehl endet mit HTTP 400): nie als Quelle rechnen. Der Phoenix laeuft ueber die Patrouille (navigate-to-monster), nicht ueber den Farm-Befehl. */
+export const UNFARMABLE = new Set(["tinyp"]);
 export function isBoss(m?: Bestiary): boolean {
   const d = (m?.definition || {}) as Record<string, unknown>;
   // Kooperative Monster (z. B. Phoenix, Angriff 125) sind nur dann Bosse, wenn sie hart zuschlagen: ein schwacher Koop-Gegner bleibt eine Quelle.

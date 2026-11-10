@@ -25,8 +25,6 @@ export interface NeedRow {
   ctype?: string;
   /** Planziel, wenn die Zeile gerade nur den naechsten Schritt (naechste Stufe mit Mehrwert) verfolgt. */
   planLevel?: number;
-  /** Kampfwert-Zuwachs, wenn das Bestandsteil das getragene (andere) Teil ersetzt; fehlt er, gilt nur der Stufenvergleich. */
-  swapGain?: number;
   /** Uebergangsteil fuer einen leeren Slot: passt zum Slot und zur Klasse, ist aber nicht das geplante Teil. */
   interim?: StockItem;
   route?: Route;
@@ -127,6 +125,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     }
     unmet.push(entry);
   }
+  // Im Slot liegt (noch) nicht das gewollte Teil: leer oder ein anderes Teil.
+  const wrongWorn = (row: NeedRow, item: string) => !(row.worn && row.worn.name === item);
   // Naechster Schritt: die kleinste Stufe ab `from` mit Mehrwert (nie ueber das Planziel, nie unter `from`).
   const stepGoal = (row: NeedRow, item: string, from: number, wish: number): number => {
     if (!input.usefulLevel || wish <= from) return wish;
@@ -142,7 +142,8 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
     const lower = take(stock, accepted, "lower");
     if (lower) {
       lower.entry.count -= 1;
-      const goal = stepGoal(entry.row, lower.wished.name, lower.entry.level + 1, lower.wished.level);
+      // Falsches Getragenes: das richtige Teil wird sofort angelegt (Stufe des Bestands), das Hochstufen kommt erst danach.
+      const goal = wrongWorn(entry.row, lower.wished.name) ? lower.entry.level : stepGoal(entry.row, lower.wished.name, lower.entry.level + 1, lower.wished.level);
       if (goal < lower.wished.level) entry.row.planLevel = lower.wished.level;
       const cost = input.levelCost?.(lower.wished.name, lower.entry.level, goal, true) ?? null;
       Object.assign(entry.row, { status: "upgrade", item: lower.wished.name, level: goal, stock: { ...lower.entry, count: 1 } });
@@ -189,7 +190,7 @@ export function computeNeeds(input: NeedsInput): NeedsResult {
       const r = input.route(alt.name, 1);
       if (r.hours < route.hours) { pick = alt; route = r; }
     }
-    const goal = stepGoal(entry.row, pick.name, entry.row.worn?.name === pick.name ? entry.row.worn.level + 1 : 0, pick.level);
+    const goal = wrongWorn(entry.row, pick.name) ? 0 : stepGoal(entry.row, pick.name, entry.row.worn!.level + 1, pick.level);
     if (goal < pick.level) { entry.row.planLevel = pick.level; pick = { ...pick, level: goal }; }
     const cost = pick.level > 0 ? input.levelCost?.(pick.name, 0, pick.level, false) ?? null : null;
     Object.assign(entry.row, { item: pick.name, level: pick.level, route });

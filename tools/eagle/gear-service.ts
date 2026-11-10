@@ -125,6 +125,13 @@ export function createGearService(root: string, data: string, port = 3010) {
       const plan = planMove(state, decision.choice, nowMs, lastSwitchAt, alt ? { x: alt.x, y: alt.y, map: alt.map } : null, { urgent });
       if (plan.kind !== "move" && plan.kind !== "relocate") { if (plan.kind !== "stay") note(plan.kind, { why: plan.why, monster: decision.choice.monsterId }); return; }
       const headers = { "Content-Type": "application/json", Origin: base };
+      if (plan.navigate) {
+        // Phoenix-Patrouille starten (gespeicherte Route) oder beenden: nur navigate-to-monster stoppt sie sauber.
+        const rn = await fetch(`${base}/party-api/navigate-to-monster`, { method: "POST", headers, body: JSON.stringify({ monsterId: plan.monsterId, ...(plan.order ? { phoenixRouteOrder: plan.order } : {}) }) });
+        lastSwitchAt = Date.now(); tries.clear();
+        note(plan.kind, { monster: plan.monsterId, items: decision.choice.items, http: rn.status, via: "navigate-to-monster" });
+        return;
+      }
       if (plan.kind === "move") await fetch(`${base}/party-api/focus`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, monsterFocus: [plan.monsterId] }) });
       const r = await fetch(`${base}/party-api/command`, { method: "POST", headers, body: JSON.stringify({ character: plan.leader, type: "party-monster-travel", location: plan.location, farmingMonsterIds: [plan.monsterId], label: `Gear farm: ${plan.monsterId} fuer ${decision.choice.items.map((x) => `${x.qty}x ${x.item}`).join(", ")}` }) });
       // Umzuege auf einen Ausweichplatz (Andrang) zaehlen nicht als "nicht erreichbar": sonst sperrt ein schwer erreichbarer Ausweichplatz das ganze Monster.

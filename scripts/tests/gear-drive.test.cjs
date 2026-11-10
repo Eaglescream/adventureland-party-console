@@ -70,3 +70,17 @@ test('Rueckzug aus Gefahr (urgent) ignoriert die Abkuehlzeit, ein normaler Wechs
   const urgent = planMove(base(), choice, NOW, NOW - 60_000, null, { urgent: true });
   assert.ok(['move', 'relocate'].includes(urgent.kind), urgent.kind);
 });
+
+test('Phoenix: Patrouille ueber navigate-to-monster mit der gespeicherten Route, laeuft sie schon, bleibt die Gruppe', () => {
+  const order = ['a', 'b', 'c', 'd', 'e'];
+  const p = planMove(base({ phoenixRouteOrder: order }), { monsterId: 'phoenix' }, NOW, 0);
+  assert.equal(p.kind, 'move'); assert.equal(p.navigate, true); assert.deepEqual(p.order, order);
+  assert.equal(planMove(base({ phoenixRouteOrder: order, phoenixPatrolActive: true, monsterFocus: ['phoenix'] }), { monsterId: 'phoenix' }, NOW, 0).kind, 'stay');
+  const noRoute = planMove(base({ phoenixRouteOrder: [] }), { monsterId: 'phoenix' }, NOW, 0);
+  assert.equal(noRoute.kind, 'nospawn');
+});
+test('Wechsel weg vom Phoenix beendet die Patrouille (navigate-to-monster stoppt sie selbst)', () => {
+  const p = planMove(base({ phoenixPatrolActive: true, monsterFocus: ['phoenix'] }), choice, NOW, 0);
+  assert.equal(p.kind, 'move'); assert.equal(p.navigate, true);
+  assert.equal(planMove(base({ monsterFocus: ['snake'] }), choice, NOW, 0).navigate, undefined);
+});

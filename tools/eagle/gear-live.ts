@@ -188,12 +188,6 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     },
     marketHours: (item) => { const h = Number(history[item]?.marketLow); return h > 0 ? h / gold.value : null; } });
   const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
-  // Tausch nach Wert: bringt das Bestandsteil mehr Kampfwert als das getragene (andere) Teil, wird es angelegt, auch unter dem Planziel und unter der getragenen Stufe.
-  for (const row of result.rows) {
-    if (!row.stock || !row.worn || row.stock.name === row.worn.name) continue;
-    const g = valueGain(row, row.stock.name, row.stock.level);
-    if (g != null) row.swapGain = g;
-  }
   return { ...result, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
 }
 

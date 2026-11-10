@@ -116,7 +116,8 @@ test('Keine Zeitgrenze: Status ist unabhaengig von Marktwert und Dauer', () => {
 });
 
 const levelPlan = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: { ring1: { name: 'suckerpunch', level: 1 } } };
-const levelRun = (extra) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: {} }], plans: [levelPlan], assignments: [{ character: 'R', planId: 'p' }],
+// Der Ring wird schon getragen (Stufe 0): das gewollte Teil liegt im Slot, jetzt zaehlt die Stufe. (Bei leerem Slot kommt erst das Teil selbst.)
+const levelRun = (extra) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: { ring1: { name: 'suckerpunch', level: 0 } } }], plans: [levelPlan], assignments: [{ character: 'R', planId: 'p' }],
   stock: [], route: (item, qty = 1) => ({ kind: 'drop', hours: 10 * qty, text: 't' }), maxHoursPerItem: 1000, ...extra });
 const ringRow = (r) => r.rows.find((x) => x.slot === 'ring1');
 
@@ -201,25 +202,30 @@ test('Router: ohne aktives Angebot zaehlt der eigene Kaufauftrag (WTB) als Markt
   assert.match(r.text, /^WTB-Auftrag: 606\.375/);
 });
 
-// Stufe fuer Stufe: das Ziel ist der naechste Wert-Sprung, nicht das Planziel.
+// Vorrang: erst das gewollte Teil beschaffen und anlegen (egal welche Stufe), dann Stufe fuer Stufe (naechster Wert-Sprung).
 const stepPlan = { id: 'p', name: 'P', source: 'user', classKey: 'rogue', level: 1, gear: { shoes: { name: 'wingedboots', level: 9 } } };
-const stepRun = (extra) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: { shoes: { name: 'shoes', level: 7 } } }], plans: [stepPlan], assignments: [{ character: 'R', planId: 'p' }],
+const stepRun = (worn, extra) => computeNeeds({ characters: [{ name: 'R', ctype: 'rogue', level: 60, slots: { shoes: worn } }], plans: [stepPlan], assignments: [{ character: 'R', planId: 'p' }],
   stock: [], route: (item, qty = 1) => ({ kind: 'drop', hours: qty, text: 't' }), maxHoursPerItem: 1000,
   levelCost: (item, from, to) => ({ copies: Math.pow(3, to - from), scrollHours: 0, kind: 'upgrade', feasible: true }), ...extra });
-test('Stufe fuer Stufe: ohne Wertfunktion gilt das Planziel', () => {
-  const r = stepRun({});
-  assert.equal(r.rows.find((x) => x.slot === 'shoes').level, 9);
+const shoeRow = (r) => r.rows.find((x) => x.slot === 'shoes');
+test('Ohne Wertfunktion und mit falschem Getragenen: erst das Teil selbst beschaffen (Stufe 0), Planziel bleibt sichtbar', () => {
+  const r = stepRun({ name: 'shoes', level: 7 }, {});
+  assert.equal(shoeRow(r).level, 0); assert.equal(shoeRow(r).planLevel, 9);
+  assert.equal(r.shopping.find((s) => s.item === 'wingedboots').qty, 1);
 });
-test('Stufe fuer Stufe: Ziel ist die erste Stufe mit Mehrwert, das Planziel bleibt sichtbar', () => {
+test('Richtiges Teil getragen: Ziel ist die erste Stufe mit Mehrwert, das Planziel bleibt sichtbar', () => {
   const calls = [];
-  const r = stepRun({ usefulLevel: (row, item, from, wish) => { calls.push([item, from, wish]); return 4; } });
-  const row = r.rows.find((x) => x.slot === 'shoes');
-  assert.equal(row.level, 4); assert.equal(row.planLevel, 9);
-  assert.deepEqual(calls[0], ['wingedboots', 0, 9]);
-  assert.equal(r.shopping.find((s) => s.item === 'wingedboots').qty, 81);
+  const r = stepRun({ name: 'wingedboots', level: 0 }, { usefulLevel: (row, item, from, wish) => { calls.push([item, from, wish]); return 4; } });
+  assert.equal(shoeRow(r).level, 4); assert.equal(shoeRow(r).planLevel, 9);
+  assert.deepEqual(calls[0], ['wingedboots', 1, 9]);
 });
-test('Stufe fuer Stufe: Bestand unter dem Ziel wird bis zum naechsten Mehrwert hochgestuft, nicht bis zum Planziel', () => {
-  const r = stepRun({ stock: [{ name: 'wingedboots', level: 1, count: 1, where: 'M' }], usefulLevel: (row, item, from, wish) => (from <= 4 ? 4 : wish) });
-  const row = r.rows.find((x) => x.slot === 'shoes');
-  assert.equal(row.status, 'upgrade'); assert.equal(row.level, 4); assert.equal(row.planLevel, 9);
+test('Bestand des richtigen Teils unter dem Ziel, falsches Getragenes: Bestand wird angelegt, ohne vorher hochzustufen', () => {
+  const r = stepRun({ name: 'shoes', level: 7 }, { stock: [{ name: 'wingedboots', level: 1, count: 1, where: 'M' }], usefulLevel: () => 4 });
+  const row = shoeRow(r);
+  assert.equal(row.status, 'upgrade'); assert.equal(row.level, 1); assert.equal(row.planLevel, 9);
+});
+test('Bestand des richtigen Teils, richtiges Getragenes: Stufe fuer Stufe bis zum naechsten Mehrwert', () => {
+  const r = stepRun({ name: 'wingedboots', level: 1 }, { stock: [{ name: 'wingedboots', level: 2, count: 1, where: 'M' }], usefulLevel: (row, item, from) => (from <= 4 ? 4 : 9) });
+  const row = shoeRow(r);
+  assert.equal(row.level, 4); assert.equal(row.planLevel, 9);
 });

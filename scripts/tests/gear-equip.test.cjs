@@ -41,9 +41,9 @@ test('Waehrend eines Konvois oder in der Cave wird nichts angelegt, weil equip d
  assert.equal(safeToEquip({...st,activeConvoy:{epoch:1e7-60_000}},'A',1e7),false);
  assert.equal(safeToEquip({...st,activeConvoy:{epoch:1e7-25*60_000}},'A',1e7),true);
 });
-test('Anderes Teil ersetzt ein hoeher gestuftes Getragenes nicht (+0 Coat gegen getragenes +6 Wattire)',()=>{
+test('Das gewollte Teil hat Vorrang vor einem falschen Getragenen, egal welche Stufe (+0 Coat ersetzt getragenes +6 Wattire)',()=>{
  const mk=(wn,wl,sl)=>({character:'R',slot:'chest',status:'upgrade',item:'coat',level:9,worn:{name:wn,level:wl},stock:{name:'coat',level:sl,count:1,where:'R'}});
- assert.equal(planEquips([mk('wattire',6,0)]).length,0);
+ assert.equal(planEquips([mk('wattire',6,0)]).length,1);
  assert.equal(planEquips([mk('wattire',6,6)]).length,1);
  assert.equal(planEquips([mk('wattire',0,0)]).length,1);
 });
@@ -53,15 +53,13 @@ test('Compound-Teile: hoehere Stufe desselben Teils wird angelegt, gleiche oder 
  assert.equal(betterThanWorn(mk(2,3)),true);
  assert.equal(betterThanWorn(mk(3,3)),false);
  assert.equal(betterThanWorn(mk(3,2)),false);
- assert.equal(betterThanWorn(mk(2,3,'skullamulet')),false);
+ assert.equal(betterThanWorn(mk(2,3,'skullamulet')),true,'anderes (gewuenschtes) Teil beim Compound-Zweig: Vorrang');
 });
 
-test('anderes Teil wird nach Wert getauscht: niedrigere Stufe genuegt, wenn es mehr Kampfwert bringt', () => {
-  const { betterThanWorn } = require('../../runtime/gear-plan/equip.ts');
-  const row = (stockLevel, swapGain) => ({ character: 'M', slot: 'shoes', status: 'upgrade', item: 'wingedboots', level: 9, worn: { name: 'shoes', level: 7 }, stock: { name: 'wingedboots', level: stockLevel, count: 1, where: 'M' }, steps: { kind: 'upgrade', feasible: true }, swapGain });
-  assert.equal(betterThanWorn(row(4, 16.8)), true, '+4 bringt Wert, obwohl unter +7');
-  assert.equal(betterThanWorn(row(0, -8.3)), false, '+0 bringt weniger');
-  assert.equal(betterThanWorn(row(3, 0)), false, 'gleicher Wert tauscht nicht');
-  assert.equal(betterThanWorn(row(9, undefined)), true, 'ohne Wert gilt die alte Regel (Stufe >= getragen)');
-  assert.equal(betterThanWorn(row(4, undefined)), false, 'ohne Wert und unter dem Getragenen: nicht tauschen');
+test('Vorrang des gewollten Teils: falsches Getragenes wird ignoriert, Stufe zaehlt erst beim richtigen Teil', () => {
+  const row = (wornName, wornLevel, stockLevel) => ({ character: 'M', slot: 'shoes', status: 'upgrade', item: 'wingedboots', level: 9, worn: { name: wornName, level: wornLevel }, stock: { name: 'wingedboots', level: stockLevel, count: 1, where: 'M' }, steps: { kind: 'upgrade', feasible: true } });
+  assert.equal(betterThanWorn(row('shoes', 7, 0)), true, 'Winged Boots +0 ersetzen Shoes +7');
+  assert.equal(betterThanWorn(row('wingedboots', 3, 3)), false, 'beim richtigen Teil nur hoehere Stufe');
+  assert.equal(betterThanWorn(row('wingedboots', 3, 4)), true);
+  assert.equal(betterThanWorn({ ...row('shoes', 7, 0), worn: undefined }), true, 'leerer Slot');
 });
