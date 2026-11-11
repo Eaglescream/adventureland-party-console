@@ -1,0 +1,83 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {namedFunction}=require('./helpers/named-function.cjs');
+const source=fs.readFileSync('characters/shared.js','utf8');
+const FN=['kiteDamageMultiplier','kiteThreat','threatIsLow','anchorPoint','tankAnchorMove'];
+function ctx({hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
+ const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,mtype:'bat',x:1200,y:0,...m};});
+ const calls={moves:[],holds:0};
+ const c=vm.createContext({
+  KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:3,KITE_SAFE_PROJECTED:0.5,KITE_SAFE_HIT:0.35,
+  G:{monsters:{bat:{attack:50,frequency:1.6,damage_type:'physical'},hard:{attack:3000,frequency:1,damage_type:'physical'}}},
+  character:{name:'Heal',ctype:'priest',hp,max_hp:5000,armor:296,resistance:401,x:1000,y:-300,map:'cave',cave,...character},
+  parent:{entities},partyLocation:location===undefined?{map:'cave',x:1244,y:-22,monsterIds:['bat']}:location,
+  farmingMode:'default',joinedEvent:null,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
+  root:{partyFarmingZones:{bounds:()=>[1068,-123,1420,78]},partyCombatPosition:{}},
+  roamingRareTarget:()=>rare,inFarmArea:()=>true,can_move_to:()=>reachable,
+  sendCombatMove:(t,d,m)=>{calls.moves.push({d,m});c.root.partyCombatPosition={mode:m};return true;},
+  holdFormation:()=>{calls.holds++;c.root.partyCombatPosition={mode:'formation-hold'};return true;},
+  Date:class extends Date{static now(){return now;}}});
+ FN.forEach(n=>vm.runInContext(namedFunction(source,n),c));
+ vm.runInContext('var ANCHOR_RADIUS=30,ANCHOR_SHIFT=70,ANCHOR_REFRESH_MS=4000,ANCHOR_MARGIN=40,ANCHOR_REACH=450,TANK_CALM_MS=2000;var anchorState={x:null,y:null,at:0,dangerAt:'+dangerAt+'};',c);
+ c.calls=calls;return c;
+}
+const bat=(x,y,extra={})=>({mtype:'bat',x,y,target:'Heal',...extra});
+const ref={id:'r',mtype:'bat',x:1200,y:0};
+
+test('Sammelpunkt: Schwerpunkt, auf den Bereich (mit Rand) begrenzt',()=>{
+ const c=ctx();
+ const a=c.anchorPoint([{x:1200,y:0},{x:1300,y:20}],[1068,-123,1420,78],null,1000,null);
+ assert.equal(a.x,1250);assert.equal(a.y,10);
+ const o=c.anchorPoint([{x:5000,y:5000}],[1068,-123,1420,78],null,1000,null);
+ assert.equal(o.x,1380);assert.equal(o.y,38);
+});
+test('Sammelpunkt: Traegheit, kleine Verschiebung und kurze Zeit aendern nichts',()=>{
+ const c=ctx(),prev={x:1250,y:10,at:1000};
+ assert.deepEqual(c.anchorPoint([{x:1280,y:10}],null,prev,9000,null),prev);
+ assert.deepEqual(c.anchorPoint([{x:1400,y:10}],null,prev,2000,null),prev);
+ const moved=c.anchorPoint([{x:1400,y:10}],null,prev,9000,null);assert.equal(moved.x,1400);assert.equal(moved.at,9000);
+});
+test('Sammelpunkt: ohne Mobs bleibt der alte, sonst der Bereichsmittelpunkt',()=>{
+ const c=ctx();assert.deepEqual(c.anchorPoint([],null,{x:1,y:2,at:3},9,null),{x:1,y:2,at:3});
+ assert.deepEqual(c.anchorPoint([],null,null,9,{x:5,y:6,at:9}),{x:5,y:6,at:9});
+});
+test('Tank-Modus: weit vom Sammelpunkt entfernt, laeuft hin (mit Mobs im Bereich)',()=>{
+ const c=ctx({mobs:[bat(1200,0),bat(1220,20),bat(1180,-20)]});
+ assert.equal(c.tankAnchorMove(ref),true);
+ assert.equal(c.calls.moves.length,1);assert.equal(c.calls.moves[0].m,'anchor-move');
+ assert.ok(Math.abs(c.calls.moves[0].d.x-1200)<1&&Math.abs(c.calls.moves[0].d.y)<1);
+});
+test('Tank-Modus: am Sammelpunkt steht er still und weicht nicht aus',()=>{
+ const c=ctx({mobs:[bat(1200,0,{target:'Heal'}),bat(1210,5,{target:'Heal'})],character:{x:1200,y:0}});
+ assert.equal(c.tankAnchorMove(ref),true);
+ assert.equal(c.calls.holds,1);assert.equal(c.calls.moves.length,0);assert.equal(c.kiteState.targetId,null);
+ assert.equal(c.root.partyCombatPosition.mode,'anchor-hold');
+});
+test('Sieben Bats auf dem Priest: er bleibt am Sammelpunkt',()=>{
+ const mobs=Array.from({length:7},(_,i)=>bat(1195+i,0,{target:'Heal'}));
+ const c=ctx({mobs,character:{x:1198,y:0}});assert.equal(c.tankAnchorMove(ref),true);assert.equal(c.calls.holds,1);
+});
+test('Gefahr: harter Mob, wenig HP oder wuchtiger Treffer geben den Tank-Modus auf (bisheriges Verhalten)',()=>{
+ const hard=bat(1200,0,{mtype:'hard',target:'Heal'});
+ assert.equal(ctx({mobs:[hard],character:{x:1200,y:0}}).tankAnchorMove(ref),false);
+ assert.equal(ctx({hp:2500,mobs:[bat(1200,0)],character:{x:1200,y:0}}).tankAnchorMove(ref),false);
+});
+test('Nach Gefahr erst nach TANK_CALM_MS wieder Tank-Modus (kein Flackern)',()=>{
+ const c=ctx({mobs:[bat(1200,0)],character:{x:1200,y:0},now:100000,dangerAt:99000});
+ assert.equal(c.tankAnchorMove(ref),false);
+ const d=ctx({mobs:[bat(1200,0)],character:{x:1200,y:0},now:100000,dangerAt:97000});
+ assert.equal(d.tankAnchorMove(ref),true);
+});
+test('Keine Ausnahme-Faelle: Rare, Dungeon, Nicht-Priest, ohne Bereich, unerreichbarer Punkt',()=>{
+ const mobs=[bat(1200,0)];
+ assert.equal(ctx({mobs,rare:true}).tankAnchorMove(ref),false);
+ assert.equal(ctx({mobs,cave:true}).tankAnchorMove(ref),false);
+ assert.equal(ctx({mobs,character:{ctype:'mage'}}).tankAnchorMove(ref),false);
+ assert.equal(ctx({mobs,location:null}).tankAnchorMove(ref),false);
+ const u=ctx({mobs,reachable:false});assert.equal(u.tankAnchorMove(ref),false);assert.equal(u.calls.moves.length,0);
+});
+test('Der Formations-Loeser fragt den Tank-Modus nur fuer den Priest und vor der Ziel-Umstellung',()=>{
+ const body=namedFunction(source,'solveFormationMove');
+ assert.match(body,/if \(selfPriest && tankAnchorMove\(reference\)\) return true;/);
+ assert.ok(body.indexOf('tankAnchorMove(reference)')<body.indexOf('resetCombatMovement()'));
+ assert.ok(body.indexOf('if (!reference) return false;')<body.indexOf('tankAnchorMove(reference)'));
+});

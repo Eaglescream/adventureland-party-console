@@ -17201,6 +17201,7 @@
     var chased = attackers.length > 0;
     var reference = target || attackers.sort(function (a, b) { return combatDistance(a) - combatDistance(b); })[0];
     if (!reference) return false;
+    if (selfPriest && tankAnchorMove(reference)) return true;
     if (formationState.priest !== priest.name || formationState.targetId !== reference.id) {
       // Retire only our previous combat-owned segment before adopting a new
       // target. Every class must shed the old approach and hold state.
@@ -17638,15 +17639,10 @@
     piercing += Math.max(0, -defense - 150) * 0.00025;
     return Math.min(1.32, Math.max(0.05, 1 - reduction + piercing));
   }
-  function kiteWorthwhile(attacker) {
+  // Bedrohung durch alle Angreifer auf uns: aktuelle/maximale HP, Schaden pro Sekunde und groesster Einzeltreffer (mit Rüstung/Resistenz).
+  // null, wenn Werte fehlen; dann gilt der sichere Weg (ausweichen).
+  function kiteThreat() {
     try {
-      var mult = kiteDamageMultiplier;
-      if (!attacker) return true;
-      var def = (G.monsters && G.monsters[attacker.mtype]) || {};
-      var hp = Number(attacker.hp), mine = Number(character.attack);
-      var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
-      var theirs = Number(type === "magical" ? (attacker.resistance != null ? attacker.resistance : def.resistance) : (attacker.armor != null ? attacker.armor : def.armor)) || 0;
-      if (isFinite(hp) && isFinite(mine) && mine > 0 && hp <= mine * 0.9 * mult(theirs)) return false;
       var incoming = 0, biggest = 0;
       var all = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; });
       for (var i = 0; i < all.length; i++) {
@@ -17654,18 +17650,82 @@
         if (!m || m.type !== "monster" || !m.visible || m.dead || m.target !== character.name) continue;
         var md = (G.monsters && G.monsters[m.mtype]) || {};
         var atk = Number(m.attack != null ? m.attack : md.attack), freq = Number(m.frequency != null ? m.frequency : md.frequency);
-        if (!isFinite(atk) || !isFinite(freq)) return true;
+        if (!isFinite(atk) || !isFinite(freq)) return null;
         var defense = (m.damage_type || md.damage_type) === "magical" ? character.resistance : character.armor;
-        var hit = atk * mult(Number(defense) || 0) * 1.1;
+        var hit = atk * kiteDamageMultiplier(Number(defense) || 0) * 1.1;
         incoming += hit * freq; biggest = Math.max(biggest, hit);
       }
       var max = Number(character.max_hp), cur = Number(character.hp);
-      if (!isFinite(max) || max <= 0 || !isFinite(cur)) return true;
-      if (cur / max <= KITE_SAFE_HEALTH) return true;
-      if ((cur - incoming * KITE_LOOKAHEAD_S) / max <= KITE_SAFE_PROJECTED) return true;
-      if (biggest >= cur * KITE_SAFE_HIT) return true;
-      return false;
+      if (!isFinite(max) || max <= 0 || !isFinite(cur)) return null;
+      return { cur: cur, max: max, incoming: incoming, biggest: biggest };
+    } catch (_) { return null; }
+  }
+  // Ungefaehrlich: gesund, die HP nach KITE_LOOKAHEAD_S Sekunden Schaden bleiben ueber KITE_SAFE_PROJECTED der Max-HP, kein Einzeltreffer ueber KITE_SAFE_HIT der aktuellen HP.
+  function threatIsLow(t) {
+    return !!t && t.cur / t.max > KITE_SAFE_HEALTH && (t.cur - t.incoming * KITE_LOOKAHEAD_S) / t.max > KITE_SAFE_PROJECTED && t.biggest < t.cur * KITE_SAFE_HIT;
+  }
+  function kiteWorthwhile(attacker) {
+    try {
+      if (!attacker) return true;
+      var def = (G.monsters && G.monsters[attacker.mtype]) || {};
+      var hp = Number(attacker.hp), mine = Number(character.attack);
+      var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
+      var theirs = Number(type === "magical" ? (attacker.resistance != null ? attacker.resistance : def.resistance) : (attacker.armor != null ? attacker.armor : def.armor)) || 0;
+      if (isFinite(hp) && isFinite(mine) && mine > 0 && hp <= mine * 0.9 * kiteDamageMultiplier(theirs)) return false;
+      return !threatIsLow(kiteThreat());
     } catch (_) { return true; }
+  }
+
+  // Sammelpunkt des Priests (Tank-Modus). Rein: Schwerpunkt der uebergebenen Punkte, auf den Bereich begrenzt, mit Traegheit
+  // (nur bei mehr als ANCHOR_SHIFT Verschiebung und hoechstens alle ANCHOR_REFRESH_MS), damit die Gruppe nicht jedem Mob hinterherlaeuft.
+  var ANCHOR_RADIUS = 30, ANCHOR_SHIFT = 70, ANCHOR_REFRESH_MS = 4000, ANCHOR_MARGIN = 40, ANCHOR_REACH = 450, TANK_CALM_MS = 2000;
+  var anchorState = { x: null, y: null, at: 0, dangerAt: 0 };
+  function anchorPoint(points, box, previous, now, fallback) {
+    if (!points || !points.length) return previous || fallback || null;
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < points.length; i++) { cx += points[i].x; cy += points[i].y; }
+    cx /= points.length; cy /= points.length;
+    if (box && box.length >= 4) {
+      var lowX = box[0] + ANCHOR_MARGIN, highX = box[2] - ANCHOR_MARGIN, lowY = box[1] + ANCHOR_MARGIN, highY = box[3] - ANCHOR_MARGIN;
+      cx = lowX <= highX ? Math.max(lowX, Math.min(highX, cx)) : (box[0] + box[2]) / 2;
+      cy = lowY <= highY ? Math.max(lowY, Math.min(highY, cy)) : (box[1] + box[3]) / 2;
+    }
+    if (!previous || previous.x == null) return { x: cx, y: cy, at: now };
+    if (Math.hypot(previous.x - cx, previous.y - cy) < ANCHOR_SHIFT || now - previous.at < ANCHOR_REFRESH_MS) return previous;
+    return { x: cx, y: cy, at: now };
+  }
+  // Tank-Modus: der Priest ist tanky genug und steht am Sammelpunkt, statt den Mobs auszuweichen; Mage (haelt sich am Priest) und Rogue (bleibt in Heilreichweite)
+  // folgen daraus von selbst. Gibt true zurueck, wenn die Bewegung dieses Ticks damit erledigt ist. Sonst false: dann gilt das bisherige Verfahren.
+  function tankAnchorMove(reference) {
+    try {
+      var now = Date.now();
+      if (character.ctype !== "priest" || character.cave || !partyLocation || farmingMode === "scatter" || joinedEvent || eventTraveling || !reference) return false;
+      if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; return false; }
+      if (now - anchorState.dangerAt < TANK_CALM_MS) return false;
+      if (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100)) return false;
+      var wanted = {}, ids = (partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]);
+      ids.forEach(function (id) { wanted[id] = true; });
+      var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
+        return e && e.type === "monster" && e.visible && !e.dead && wanted[e.mtype] && (!e.map || e.map === character.map) &&
+          Math.hypot(e.x - character.x, e.y - character.y) <= ANCHOR_REACH && inFarmArea(e, partyLocation, 0) && !roamingRareTarget(e, partyLocation);
+      }).map(function (e) { return { x: e.x, y: e.y }; });
+      var box = null;
+      try { box = root.partyFarmingZones && root.partyFarmingZones.bounds ? root.partyFarmingZones.bounds(partyLocation) : null; } catch (_) { box = null; }
+      var next = anchorPoint(points, box, anchorState.x == null ? null : anchorState, now, { x: partyLocation.x, y: partyLocation.y, at: now });
+      if (!next || !isFinite(next.x) || !isFinite(next.y)) return false;
+      anchorState.x = next.x; anchorState.y = next.y; anchorState.at = next.at;
+      var gap = Math.hypot(character.x - next.x, character.y - next.y);
+      if (gap > ANCHOR_RADIUS) {
+        if (typeof can_move_to === "function" && !can_move_to(next.x, next.y)) return false;
+        sendCombatMove(reference, { x: next.x, y: next.y }, "anchor-move");
+        if (root.partyCombatPosition) { root.partyCombatPosition.anchor = { x: next.x, y: next.y, gap: gap, mobs: points.length }; root.partyCombatPosition.reason = "moving to the group anchor"; }
+        return true;
+      }
+      holdFormation(reference, "holding the group anchor");
+      kiteState.targetId = null;
+      if (root.partyCombatPosition) { root.partyCombatPosition.mode = "anchor-hold"; root.partyCombatPosition.anchor = { x: next.x, y: next.y, gap: gap, mobs: points.length }; }
+      return true;
+    } catch (_) { return false; }
   }
   async function kiteIfNeeded(target) {
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;

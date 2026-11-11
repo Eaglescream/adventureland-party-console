@@ -6,7 +6,7 @@ function ctx({hp=5000,attack=900,mobs=[]}={}){
  const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,target:'Us',mtype:'x',...m};});
  const c=vm.createContext({damage_multiplier:dm,KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:3,KITE_SAFE_PROJECTED:0.5,KITE_SAFE_HIT:0.35,
   G:{monsters:{x:{}},classes:{rogue:{damage_type:'physical'}}},character:{name:'Us',ctype:'rogue',hp,max_hp:5000,attack,armor:100,resistance:100},parent:{entities}});
- vm.runInContext(namedFunction(source,'kiteDamageMultiplier'),c);vm.runInContext(namedFunction(source,'kiteWorthwhile'),c);return c;
+ ['kiteDamageMultiplier','kiteThreat','threatIsLow','kiteWorthwhile'].forEach(n=>vm.runInContext(namedFunction(source,n),c));return c;
 }
 const strong={hp:100000,attack:3000,frequency:1,armor:0,resistance:0};
 test('Mob, den ein Treffer toetet: kein Ausweichen',()=>{
