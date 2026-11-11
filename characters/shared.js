@@ -17625,10 +17625,23 @@
   // So bleibt ein tankiger Priest mitten im Raum stehen (Bats, Hawks), waehrend der Rogue die Mobs zieht; bei wenig HP oder wuchtigen Mobs wird weiter ausgewichen.
   // Fehlen Werte, wird wie bisher ausgewichen.
   var KITE_SAFE_HEALTH = 0.6, KITE_LOOKAHEAD_S = 3, KITE_SAFE_PROJECTED = 0.5, KITE_SAFE_HIT = 0.35;
+  // Schadensfaktor aus der Verteidigung. Das Spiel hat damage_multiplier nicht in jeder Laufzeit; ohne dieses Fallback wuerde kiteWorthwhile nie rechnen.
+  function kiteDamageMultiplier(defense) {
+    var host = typeof parent !== "undefined" && parent ? parent : null;
+    if (host && typeof host.damage_multiplier === "function") return host.damage_multiplier(defense);
+    if (typeof damage_multiplier === "function") return damage_multiplier(defense);
+    var rates = [0.001, 0.001, 0.00095, 0.0009, 0.00082, 0.0007, 0.0006, 0.0005], reduction = 0, i;
+    for (i = 0; i < rates.length; i++) reduction += Math.max(0, Math.min(100, defense - i * 100)) * rates[i];
+    reduction += Math.max(0, defense - 800) * 0.0004;
+    var piercing = 0, pr = [0.001, 0.00075, 0.0005];
+    for (i = 0; i < pr.length; i++) piercing += Math.max(0, Math.min(50, -defense - i * 50)) * pr[i];
+    piercing += Math.max(0, -defense - 150) * 0.00025;
+    return Math.min(1.32, Math.max(0.05, 1 - reduction + piercing));
+  }
   function kiteWorthwhile(attacker) {
     try {
-      var mult = typeof damage_multiplier === "function" ? damage_multiplier : null;
-      if (!mult || !attacker) return true;
+      var mult = kiteDamageMultiplier;
+      if (!attacker) return true;
       var def = (G.monsters && G.monsters[attacker.mtype]) || {};
       var hp = Number(attacker.hp), mine = Number(character.attack);
       var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
