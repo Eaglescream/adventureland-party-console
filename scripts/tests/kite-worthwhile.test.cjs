@@ -4,7 +4,7 @@ const source=fs.readFileSync('characters/shared.js','utf8');
 const dm=(d)=>Math.max(0.05,1-Math.min(100,Math.max(0,d))*0.001);
 function ctx({hp=5000,attack=900,mobs=[]}={}){
  const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,target:'Us',mtype:'x',...m};});
- const c=vm.createContext({damage_multiplier:dm,KITE_WEAK_SHARE:0.1,KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:2,
+ const c=vm.createContext({damage_multiplier:dm,KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:3,KITE_SAFE_PROJECTED:0.5,KITE_SAFE_HIT:0.35,
   G:{monsters:{x:{}},classes:{rogue:{damage_type:'physical'}}},character:{name:'Us',ctype:'rogue',hp,max_hp:5000,attack,armor:100,resistance:100},parent:{entities}});
  vm.runInContext(namedFunction(source,'kiteWorthwhile'),c);return c;
 }
@@ -21,6 +21,14 @@ test('Viele schwache Mobs zusammen koennen gefaehrlich werden',()=>{
 });
 test('Schwacher Mob, aber Figur unter 60 % HP: Ausweichen bleibt',()=>{
  const m={hp:100000,attack:40,frequency:1,armor:0,resistance:0};assert.equal(ctx({hp:2500,mobs:[m]}).kiteWorthwhile(m),true);
+});
+test('Sieben Bats gleichzeitig: ein tankiger Priest bleibt stehen',()=>{
+ const bat={hp:9600,attack:50,frequency:1.6,armor:0,resistance:0};
+ const c=ctx({mobs:[bat,bat,bat,bat,bat,bat,bat]});c.character.max_hp=5000;c.character.attack=500;
+ assert.equal(c.kiteWorthwhile(bat),false);
+});
+test('Ein einzelner wuchtiger Treffer (ueber 35 % der aktuellen HP): Ausweichen bleibt',()=>{
+ const m={hp:100000,attack:2000,frequency:0.2,armor:0,resistance:0};assert.equal(ctx({mobs:[m]}).kiteWorthwhile(m),true);
 });
 test('Fehlende Werte: wie bisher ausweichen',()=>{
  const m={hp:100000,attack:NaN,frequency:1,armor:0,resistance:0};assert.equal(ctx({mobs:[m]}).kiteWorthwhile(m),true);

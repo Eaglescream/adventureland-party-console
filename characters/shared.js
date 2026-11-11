@@ -17618,10 +17618,13 @@
       return after <= KITE_LEASH || after < outside(character.x, character.y);
     } catch (_) { return true; }
   }
-  // Ausweichen lohnt nur, wenn der Angreifer gefaehrlich ist. Bei Mobs, die ein Treffer von uns toetet, und bei schwachen Mobs (kleiner Schaden
-  // in den naechsten 2 Sekunden, HP ueber 60 %) bleibt die Figur stehen und kaempft, statt um den Mob zu kreisen und vom Spot wegzudriften.
+  // Ausweichen nur bei echter Gefahr. Wer gesund ist (ueber KITE_SAFE_HEALTH), steht still und kaempft, solange
+  //  - der Angreifer mit einem Treffer von uns stirbt, oder
+  //  - der Schaden aller Angreifer in den naechsten KITE_LOOKAHEAD_S Sekunden mindestens KITE_SAFE_PROJECTED der Max-HP uebrig laesst
+  //    und kein einzelner Treffer mehr als KITE_SAFE_HIT der aktuellen HP nimmt.
+  // So bleibt ein tankiger Priest mitten im Raum stehen (Bats, Hawks), waehrend der Rogue die Mobs zieht; bei wenig HP oder wuchtigen Mobs wird weiter ausgewichen.
   // Fehlen Werte, wird wie bisher ausgewichen.
-  var KITE_WEAK_SHARE = 0.1, KITE_SAFE_HEALTH = 0.6, KITE_LOOKAHEAD_S = 2;
+  var KITE_SAFE_HEALTH = 0.6, KITE_LOOKAHEAD_S = 3, KITE_SAFE_PROJECTED = 0.5, KITE_SAFE_HIT = 0.35;
   function kiteWorthwhile(attacker) {
     try {
       var mult = typeof damage_multiplier === "function" ? damage_multiplier : null;
@@ -17631,7 +17634,7 @@
       var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
       var theirs = Number(type === "magical" ? (attacker.resistance != null ? attacker.resistance : def.resistance) : (attacker.armor != null ? attacker.armor : def.armor)) || 0;
       if (isFinite(hp) && isFinite(mine) && mine > 0 && hp <= mine * 0.9 * mult(theirs)) return false;
-      var incoming = 0;
+      var incoming = 0, biggest = 0;
       var all = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; });
       for (var i = 0; i < all.length; i++) {
         var m = all[i];
@@ -17640,11 +17643,15 @@
         var atk = Number(m.attack != null ? m.attack : md.attack), freq = Number(m.frequency != null ? m.frequency : md.frequency);
         if (!isFinite(atk) || !isFinite(freq)) return true;
         var defense = (m.damage_type || md.damage_type) === "magical" ? character.resistance : character.armor;
-        incoming += atk * freq * mult(Number(defense) || 0) * 1.1;
+        var hit = atk * mult(Number(defense) || 0) * 1.1;
+        incoming += hit * freq; biggest = Math.max(biggest, hit);
       }
       var max = Number(character.max_hp), cur = Number(character.hp);
       if (!isFinite(max) || max <= 0 || !isFinite(cur)) return true;
-      return !(cur / max > KITE_SAFE_HEALTH && incoming * KITE_LOOKAHEAD_S < max * KITE_WEAK_SHARE);
+      if (cur / max <= KITE_SAFE_HEALTH) return true;
+      if ((cur - incoming * KITE_LOOKAHEAD_S) / max <= KITE_SAFE_PROJECTED) return true;
+      if (biggest >= cur * KITE_SAFE_HIT) return true;
+      return false;
     } catch (_) { return true; }
   }
   async function kiteIfNeeded(target) {
