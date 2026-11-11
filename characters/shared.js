@@ -15212,10 +15212,23 @@
     finally { departurePending = false; }
   }
 
+  // Streuner-Rares (Dracul, Ms. Dracul ...): sie laufen weit ueber den Farm-Bereich hinaus. Ist so ein Monster eines der gewaehlten Monster des Bereichs
+  // und sichtbar, zaehlt es auf der ganzen Karte als "im Bereich", sonst wuerde nur der Fuehrende es angreifen, der es zufaellig nah genug sieht.
+  // Rare = lange Respawnzeit (normale Spot-Monster respawnen in Sekunden).
+  var ROAMING_RARE_RESPAWN_S = 300;
+  function roamingRareTarget(target, location) {
+    try {
+      if (!target || target.type !== "monster" || !location || !Array.isArray(location.monsterIds) || location.monsterIds.indexOf(target.mtype) < 0) return false;
+      if (target.map && location.map && target.map !== location.map) return false;
+      var def = G.monsters && G.monsters[target.mtype];
+      return !!def && Number(def.respawn) >= ROAMING_RARE_RESPAWN_S;
+    } catch (_) { return false; }
+  }
   function inFarmArea(target, location, margin) {
     location = location || partyLocation;
     if (!location) return true;
     if (location.in != null && String(target.in == null ? target.map : target.in) !== String(location.in)) return false;
+    if (typeof roamingRareTarget === "function" && roamingRareTarget(target, location)) return true;
     if (root.partyFarmingZones) return root.partyFarmingZones.contains(location, target, margin || 0, monsterSearchRadius);
     return (!target.map || target.map === location.map) && Math.hypot(target.x-location.x,target.y-location.y)<=monsterSearchRadius+(margin||0);
   }
