@@ -18,6 +18,9 @@ import type {
   Waypoints,
 } from "./return-types.ts";
 
+/** Nach so vielen fehlgeschlagenen gemeinsamen Exit-Konvois (Route blockiert, veralteter Routenstand ...) geht jeder Charakter einzeln zur Stadt. */
+export const MAX_EXIT_CONVOY_FAILURES = 3;
+
 function obsoleteRecoveryWalk(convoy: ReturnConvoy): boolean {
   return convoy.purpose === "shared-walk" &&
     (["farm-recovery", "anniversary-staging"].includes(convoy.walkingActivity || "") ||
@@ -100,7 +103,15 @@ export function createEventReturns(state: EventReturnState, ports: EventReturnPo
       if (existing.id !== recovery.exitConvoyId || existing.phase !== "failed") return false;
       if (existing.failureCode === 'owner-lost') return false;
       captureFailedExitTown(recovery, existing);
+      recovery.exitConvoyFailures = (recovery.exitConvoyFailures || 0) + 1;
       ports.cancelConvoy();
+      if (recovery.exitConvoyFailures >= MAX_EXIT_CONVOY_FAILURES) {
+        // Der gemeinsame Weg scheitert dauerhaft (z. B. Gruppe auf verschiedenen Karten): jeder verlaesst das Event allein.
+        recovery.exitConvoyGaveUp = true; recovery.exitConvoyId = undefined;
+        for (const name of exitParticipants(recovery)) ports.town(name, recovery);
+        ports.persist();
+        return false;
+      }
     }
     const participants = exitParticipants(recovery);
     if (!participants.length || !ports.startExit(participants)) return false;
@@ -111,7 +122,7 @@ export function createEventReturns(state: EventReturnState, ports: EventReturnPo
     return true;
   }
   function frankyExitOwned(recovery: EventRecovery): boolean {
-    return state.current === recovery && recovery.event === 'franky' && !recovery.exitSuspended;
+    return state.current === recovery && recovery.event === 'franky' && !recovery.exitSuspended && !recovery.exitConvoyGaveUp;
   }
   function captureFailedExitTown(recovery: EventRecovery, existing: ReturnConvoy): void {
     if (existing.purpose === 'franky-exit' &&

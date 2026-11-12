@@ -36,6 +36,9 @@ export interface EventRecovery extends ReturnOwner {
   exited?: string[];
   exitSuspended?: boolean;
   exitConvoyId?: string;
+  /** Fehlgeschlagene Exit-Konvois dieses Zyklus; ab MAX_EXIT_CONVOY_FAILURES verlaesst jeder Charakter das Event einzeln. */
+  exitConvoyFailures?: number;
+  exitConvoyGaveUp?: boolean;
   exitTownFallback?: { cycleId: string; participants: string[] };
   anniversaryRound?: string;
 }
