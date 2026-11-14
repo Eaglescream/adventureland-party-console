@@ -15213,7 +15213,28 @@
     while (runtimeCurrent() && Date.now() < wait && character.map !== "crypt") await sleep(250);
     if (character.map !== "crypt") throw new Error("Crypt entry not confirmed");
     game_log("Crypt: entered " + character.in + " at " + Math.round(character.x) + "," + Math.round(character.y), "#51D2E1");
-    if (command.scout || (command.mobs && command.mobs.length)) await cryptHunt(command);
+    if (command.scout || (command.mobs && command.mobs.length)) {
+      // Das Spiel meldet die Instanz der Gruppe erst nach ca. einer Minute: erst loslaufen, wenn alle drinnen sind.
+      var missing = await cryptWaitForParty(command);
+      if (missing) return cryptLeave("party did not arrive: " + missing);
+      await cryptHunt(command);
+    }
+  }
+  async function cryptWaitForParty(command) {
+    var members = Array.isArray(command.members) ? command.members : Object.keys(parent.party || {});
+    var deadline = Date.now() + 200000, missing = "";
+    while (runtimeCurrent() && Date.now() < deadline) {
+      missing = members.filter(function (name) {
+        if (name === character.name) return false;
+        var entry = (parent.party || {})[name];
+        return !(entry && entry.map === "crypt");
+      }).join(",");
+      if (!missing) return "";
+      var danger = cryptThreat(command);
+      if (danger) return danger;
+      await sleep(1000);
+    }
+    return missing || "timeout";
   }
 
   // Grund, die Crypt sofort zu verlassen (null = weiter): wenig HP, Mitglied tot, nicht gewaehlter Boss in der Naehe.

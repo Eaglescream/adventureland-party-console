@@ -130,6 +130,7 @@ export function createPartyActionRoutes(state: PartyActionState, ports: PartyAct
       minHp: Number(body.minHp) > 0 && Number(body.minHp) < 1 ? Number(body.minHp) : undefined,
       huntSeconds: Number(body.huntSeconds) > 0 ? Math.min(3600, Number(body.huntSeconds)) : undefined,
       scout: body.scout === true,
+      members: names,
     };
     for (const name of names) state.commands[name] = { id: ports.nextCommand(), type: "crypt-enter", holder, ...hunt };
     ports.persist();

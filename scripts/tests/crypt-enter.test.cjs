@@ -7,7 +7,7 @@ function world(over){
   G:{maps:{cave:{doors:[[-192.22,-1308.2,50.35,56.23,'crypt',0,2,'key','cryptkey']],spawns:[[0,0,3],[1877,-1078],[-193.41,-1295.83]]}}},
   smart_move:async(p)=>{calls.push(['move',p.map,Math.round(p.x),Math.round(p.y)]);},
   game_log:()=>{},Date,parent:{party:over.party||{},push_deferred:()=>Promise.resolve(),socket:{emit:(e,d)=>{calls.push(['emit',e,d]);character.map='crypt';character.in='crypt_1';}}}});
- vm.runInContext(namedFunction(source,'cryptRequest'),c);vm.runInContext(namedFunction(source,'cryptEnter'),c);return c;
+ for(const n of ['cryptRequest','cryptEnter','cryptWaitForParty','cryptThreat','cryptTarget','cryptLeave','cryptHunt','cryptWeakestAlly'])vm.runInContext(namedFunction(source,n),c);return c;
 }
 test('Key-Traeger geht an die Tuer (Spawn 2 der cave) und oeffnet die Crypt',async()=>{
  const c=world({});await c.cryptEnter({holder:'EagleHeal'});
@@ -33,7 +33,7 @@ function huntWorld(over){
   can_attack:()=>true,attack:async(t)=>{calls.push(['attack',t.mtype]);if(over.killOnAttack){t.dead=true;}},heal:async(a)=>{calls.push(['heal',a.name]);a.hp=a.max_hp;},
   game_log:(m)=>logs.push(m),Date:{now:()=>c.clock},Object,Math,String,Number,Array,
   parent:{entities,party:over.party||{EagleRogue:{},EagleHeal:{}}}});
- for(const n of ['cryptThreat','cryptTarget','cryptWeakestAlly','cryptLeave','cryptHunt'])vm.runInContext(namedFunction(source,n),c);
+ for(const n of ['cryptThreat','cryptTarget','cryptWeakestAlly','cryptLeave','cryptHunt','cryptWaitForParty'])vm.runInContext(namedFunction(source,n),c);
  return c;
 }
 const vb=(id,x,y,extra)=>Object.assign({type:'monster',mtype:'vbat',x,y,hp:156000,visible:true,dead:false,id},extra||{});
@@ -70,4 +70,10 @@ test('Austritt: weit vom Ausgang erst Town, dann durch die Tuer; Wegfehler beim 
  assert.equal(far.calls[0][0],'town');assert.ok(far.calls.some(x=>x[0]==='move'&&x[3]==='cave'));assert.equal(far.character.map,'cave');
  const bad=huntWorld({pathFails:true,entities:{}});await bad.cryptHunt({scout:true});
  assert.ok(bad.logs.some(l=>/leaving \(path failed to 913,-385 from 0,0: Native planner found no route\)/.test(l)));assert.equal(bad.character.map,'cave');
+});
+
+test('Wartet auf die Gruppe: fehlt jemand nach Ablauf, geht der Charakter wieder heraus; sind alle da, laeuft der Kampf an',async()=>{
+ const gone=huntWorld({party:{EagleRogue:{map:'crypt'},EagleHeal:{map:'cave'}},entities:{}});
+ const missing=await gone.cryptWaitForParty({members:['EagleRogue','EagleHeal','EagleMage']});assert.equal(missing,'EagleHeal,EagleMage');
+ const ok=huntWorld({party:{EagleRogue:{map:'crypt'},EagleHeal:{map:'crypt'}},entities:{}});assert.equal(await ok.cryptWaitForParty({members:['EagleRogue','EagleHeal']}),'');
 });
