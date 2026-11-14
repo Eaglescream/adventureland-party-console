@@ -10909,6 +10909,7 @@
     if (command.type === "upgrade") return afterCombat(function () {
       return upgradeMarked(command.items || [], command.compounds || [], command.purchases || [], command.returnLocation, command);
     }, "upgrading");
+    if (command.type === "crypt-enter") return afterCombat(function () { return cryptEnter(command); }, "entering the Crypt");
     if (command.type === "travel" && command.location) {
       partyLocation = command.location;
       return afterCombat(async function () {
@@ -15179,6 +15180,39 @@
     });
     if (attackers[0]) combatTargetId = attackers[0].id;
     return attackers[0] || null;
+  }
+
+  function cryptRequest(place, name) {
+    if (typeof enter === "function") return enter(place, name);
+    var promise = parent.push_deferred("enter");
+    parent.socket.emit("enter", { place: place, name: name });
+    return promise;
+  }
+  // Crypt: der Key-Traeger oeffnet die Instanz an der Tuer auf `cave`, die anderen treten ihr bei (kein Key noetig).
+  async function cryptEnter(command) {
+    var door = (G.maps.cave.doors || []).find(function (d) { return d[4] === "crypt"; });
+    var stand = door && G.maps.cave.spawns[door[6]];
+    if (!stand) throw new Error("Crypt door unknown");
+    if (character.map === "crypt") { game_log("Crypt: already inside", "#51D2E1"); return; }
+    var holder = command.holder === character.name;
+    if (holder && !character.items.some(function (i) { return i && i.name === "cryptkey"; })) throw new Error("No cryptkey in inventory");
+    await smart_move({ map: "cave", x: stand[0], y: stand[1] });
+    game_log("Crypt: at the door (" + (holder ? "key holder" : "follower of " + command.holder) + ")", "#51D2E1");
+    if (holder) {
+      await cryptRequest("crypt");
+    } else {
+      var deadline = Date.now() + 180000, joined = false;
+      while (runtimeCurrent() && Date.now() < deadline && !joined) {
+        var entry = parent.party && parent.party[command.holder];
+        if (entry && entry.map === "crypt" && entry["in"]) { await cryptRequest("crypt", entry["in"]); joined = true; }
+        else await sleep(500);
+      }
+      if (!joined) throw new Error("Crypt holder did not enter in time");
+    }
+    var wait = Date.now() + 20000;
+    while (runtimeCurrent() && Date.now() < wait && character.map !== "crypt") await sleep(250);
+    if (character.map !== "crypt") throw new Error("Crypt entry not confirmed");
+    game_log("Crypt: entered " + character.in + " at " + Math.round(character.x) + "," + Math.round(character.y), "#51D2E1");
   }
 
   async function afterCombat(action, label) {
