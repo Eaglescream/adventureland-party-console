@@ -10,6 +10,7 @@ export interface CryptRun { phase: "idle" | "entering" | "inside" | "leaving"; r
 const DEFAULTS: CryptSettings = { enabled: false, mobs: ["vbat"], maxRuns: 1, minHpPercent: 50, scout: false };
 const ENTER_TIMEOUT_MS = 5 * 60_000;
 const RUN_TIMEOUT_MS = 25 * 60_000;
+const SCOUT_TIMEOUT_MS = 6 * 60_000;
 
 type AnyObj = Record<string, any>;
 export function normalizeCrypt(value: unknown): CryptSettings {
@@ -98,7 +99,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
       }
       if (run.phase === "inside") {
         if (!anyInside) { run.runsDone++; save(); set("idle", `Lauf ${run.runsDone} beendet`); return; }
-        if (now - run.startedAt > RUN_TIMEOUT_MS) { await api("/party-api/town-party", {}); set("leaving", "Zeitlimit, Rueckzug"); }
+        if (now - run.startedAt > (settings.scout ? SCOUT_TIMEOUT_MS : RUN_TIMEOUT_MS)) { await api("/party-api/town-party", {}); set("leaving", "Zeitlimit, Rueckzug"); }
         return;
       }
       if (run.phase === "leaving") { if (!anyInside) { run.runsDone++; save(); set("idle", "Zurueck"); } }

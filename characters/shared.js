@@ -15252,18 +15252,28 @@
   }
   async function cryptLeave(reason) {
     game_log("Crypt: leaving (" + reason + ")", "#f0b429");
-    var deadline = Date.now() + 90000;
+    var spawn = G.maps.crypt.spawns[0], exit = (G.maps.crypt.doors || [])[0], deadline = Date.now() + 120000;
+    var outside = (G.maps.cave.spawns || [])[exit ? exit[5] : 2] || { 0: -193.41, 1: -1295.83 };
     while (runtimeCurrent() && character.map === "crypt" && Date.now() < deadline) {
       if (character.rip) { try { await respawn(); } catch (_respawnError) { /* retry */ } await sleep(1000); continue; }
-      try { await use_skill("use_town"); } catch (_townError) { /* retry */ }
-      await sleep(4000);
+      try {
+        // Wie der Town-Befehl: nur am Ausgang (Spawn) laeuft man durch die Tuer, sonst erst per Town dorthin.
+        if (Math.hypot(character.x - spawn[0], character.y - spawn[1]) > 90 && typeof town === "function") {
+          try { await town(); } catch (_townError) { /* retry */ }
+          var channel = Date.now() + 12000;
+          while (runtimeCurrent() && character.c && character.c.town && Date.now() < channel) await sleep(100);
+        } else {
+          await smart_move({ map: "cave", x: outside[0], y: outside[1] });
+        }
+      } catch (leaveError) { game_log("Crypt: exit attempt failed (" + String(leaveError && (leaveError.reason || leaveError.message || leaveError)) + ")", "#f0b429"); }
+      await sleep(500);
     }
   }
   // Probelauf-Kampf: hinlaufen, nur die gewaehlten Mobs angreifen, bei Gefahr sofort per Town raus. scout = nur ansehen.
   async function cryptHunt(command) {
     var mobs = command.mobs || [], center = command.center || { map: "crypt", x: 1191, y: -385 };
     var limit = (Number(command.huntSeconds) > 0 ? Number(command.huntSeconds) : 600) * 1000, started = Date.now();
-    var point = command.scout ? { map: "crypt", x: center.x - 400, y: center.y } : center, outcome = null;
+    var point = command.scout ? { map: "crypt", x: center.x - 278, y: center.y } : center, outcome = null;
     var walking = smart_move(point).then(function () { outcome = { ok: true }; }, function (error) { outcome = { error: error }; });
     while (!outcome && runtimeCurrent()) {
       var danger = cryptThreat(command);
@@ -15271,7 +15281,7 @@
       await sleep(300);
     }
     await walking;
-    if (!outcome || outcome.error) return cryptLeave("path failed: " + String(outcome && outcome.error && (outcome.error.reason || outcome.error.message || outcome.error)));
+    if (!outcome || outcome.error) return cryptLeave("path failed to " + Math.round(point.x) + "," + Math.round(point.y) + " from " + Math.round(character.x) + "," + Math.round(character.y) + ": " + String(outcome && outcome.error && (outcome.error.reason || outcome.error.message || outcome.error)));
     if (command.scout) {
       var seen = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; })
         .filter(function (e) { return e && e.type === "monster" && !e.dead; });
