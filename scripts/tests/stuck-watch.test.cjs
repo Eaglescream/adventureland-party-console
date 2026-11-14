@@ -41,3 +41,8 @@ test('Dienst schickt return-leader fuer den haengenden Kaempfer (derselbe Befehl
  const cmd=posts.filter(p=>p[0]==='/party-api/command');assert.equal(cmd.length,1);assert.deepEqual(cmd[0][1],{type:'return-leader',character:'EagleRogue'});
  server.close();
 });
+test('seenFrom: die Dungeon-Beobachtung ist bei jedem Charakter da (cave: null = nicht drin) und macht nicht beschaeftigt; echte Cave schon',()=>{
+ const idle=state();for(const n of ['EagleHeal','EagleRogue','EagleMage'])idle.characters[n].dungeon={protocol:1,supported:true,cave:null};
+ assert.ok(seenFrom(idle,Date.now()).members.every(m=>!m.busy));
+ idle.characters.EagleRogue.dungeon.cave={run:'r1'};assert.equal(seenFrom(idle,Date.now()).members.find(m=>m.name==='EagleRogue').busy,true);
+});

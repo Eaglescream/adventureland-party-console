@@ -17,7 +17,7 @@ export function seenFrom(state: AnyObj, now: number): { members: Seen[]; leader:
     const c = state.characters?.[name]; if (!c || c.ctype === "merchant") continue;
     members.push({ name, map: String(c.map), x: Number(c.x) || 0, y: Number(c.y) || 0, moving: !!c.moving, rip: !!c.rip,
       fresh: now - Number(c.seenAt || 0) < 15_000, lastAttackAt: Number(c.combat?.lastAttackAt) || 0,
-      busy: !!(c.dungeon || c.cave || c.joinedEvent || c.mapEvent || c.map === "crypt") });
+      busy: !!(c.dungeon?.cave || c.cave || c.joinedEvent || c.mapEvent || c.map === "crypt") });
   }
   // Absichtliche Gruppentrennung oder fremde Ablaeufe: nichts anfassen.
   let paused = "";
