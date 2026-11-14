@@ -15213,6 +15213,97 @@
     while (runtimeCurrent() && Date.now() < wait && character.map !== "crypt") await sleep(250);
     if (character.map !== "crypt") throw new Error("Crypt entry not confirmed");
     game_log("Crypt: entered " + character.in + " at " + Math.round(character.x) + "," + Math.round(character.y), "#51D2E1");
+    if (command.scout || (command.mobs && command.mobs.length)) await cryptHunt(command);
+  }
+
+  // Grund, die Crypt sofort zu verlassen (null = weiter): wenig HP, Mitglied tot, nicht gewaehlter Boss in der Naehe.
+  function cryptThreat(command) {
+    if (character.rip) return "dead";
+    var minHp = Number(command.minHp) > 0 ? Number(command.minHp) : 0.5;
+    if (character.hp / character.max_hp < minHp) return "low HP";
+    var entities = parent.entities || {}, avoid = command.avoid || [], names = Object.keys(parent.party || {});
+    for (var id in entities) {
+      var e = entities[id];
+      if (!e || e.dead) continue;
+      if (e.type === "character" && names.indexOf(e.name) >= 0 && e.rip) return "ally down: " + e.name;
+      if (e.type === "monster" && avoid.indexOf(e.mtype) >= 0 && distance(character, e) < 450) return "boss near: " + e.mtype;
+    }
+    return null;
+  }
+  // Naechstes lebendes, sichtbares Ziel der gewaehlten Sorten in dieser Instanz.
+  function cryptTarget(mobs) {
+    var best = null, bestDistance = Infinity, entities = parent.entities || {};
+    for (var id in entities) {
+      var e = entities[id];
+      if (!e || e.type !== "monster" || e.dead || !e.visible || !(e.hp > 0) || mobs.indexOf(e.mtype) < 0) continue;
+      var d = distance(character, e);
+      if (d < bestDistance) { best = e; bestDistance = d; }
+    }
+    return best;
+  }
+  function cryptWeakestAlly(below) {
+    var worst = null, ratio = below, names = Object.keys(parent.party || {});
+    names.forEach(function (name) {
+      var e = name === character.name ? character : (parent.entities || {})[name];
+      if (!e || e.rip || !e.max_hp) return;
+      if (e.hp / e.max_hp < ratio) { worst = e; ratio = e.hp / e.max_hp; }
+    });
+    return worst;
+  }
+  async function cryptLeave(reason) {
+    game_log("Crypt: leaving (" + reason + ")", "#f0b429");
+    var deadline = Date.now() + 90000;
+    while (runtimeCurrent() && character.map === "crypt" && Date.now() < deadline) {
+      if (character.rip) { try { await respawn(); } catch (_respawnError) { /* retry */ } await sleep(1000); continue; }
+      try { await use_skill("use_town"); } catch (_townError) { /* retry */ }
+      await sleep(4000);
+    }
+  }
+  // Probelauf-Kampf: hinlaufen, nur die gewaehlten Mobs angreifen, bei Gefahr sofort per Town raus. scout = nur ansehen.
+  async function cryptHunt(command) {
+    var mobs = command.mobs || [], center = command.center || { map: "crypt", x: 1191, y: -385 };
+    var limit = (Number(command.huntSeconds) > 0 ? Number(command.huntSeconds) : 600) * 1000, started = Date.now();
+    var point = command.scout ? { map: "crypt", x: center.x - 400, y: center.y } : center, outcome = null;
+    var walking = smart_move(point).then(function () { outcome = { ok: true }; }, function (error) { outcome = { error: error }; });
+    while (!outcome && runtimeCurrent()) {
+      var danger = cryptThreat(command);
+      if (danger) { try { await stop("smart"); } catch (_stopError) { /* already stopped */ } return cryptLeave(danger); }
+      await sleep(300);
+    }
+    await walking;
+    if (!outcome || outcome.error) return cryptLeave("path failed: " + String(outcome && outcome.error && (outcome.error.reason || outcome.error.message || outcome.error)));
+    if (command.scout) {
+      var seen = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; })
+        .filter(function (e) { return e && e.type === "monster" && !e.dead; });
+      game_log("Crypt scout: " + seen.length + " monsters visible: " + seen.slice(0, 12).map(function (e) {
+        return e.mtype + "@" + Math.round(e.x) + "," + Math.round(e.y) + " hp " + e.hp + " dist " + Math.round(distance(character, e));
+      }).join("; "), "#51D2E1");
+      return cryptLeave("scout done");
+    }
+    var lastSeen = Date.now(), lastMove = 0;
+    while (runtimeCurrent() && Date.now() - started < limit) {
+      var why = cryptThreat(command);
+      if (why) return cryptLeave(why);
+      var target = cryptTarget(mobs);
+      if (!target) {
+        if (Date.now() - lastSeen > 30000) return cryptLeave("area clear");
+        await sleep(500);
+        continue;
+      }
+      lastSeen = Date.now();
+      if (character.ctype === "priest") {
+        var ally = cryptWeakestAlly(0.75);
+        if (ally && typeof heal === "function" && distance(character, ally) < (character.range || 180)) { try { await heal(ally); } catch (_healError) { /* cooldown */ } await sleep(100); continue; }
+      }
+      if (distance(character, target) > (character.range || 40) - 5) {
+        if (Date.now() - lastMove > 1200) { lastMove = Date.now(); smart_move({ map: character.map, x: target.x, y: target.y }).catch(function () { /* next tick */ }); }
+        await sleep(150);
+        continue;
+      }
+      if (typeof can_attack !== "function" || can_attack(target)) { try { await attack(target); } catch (_attackError) { /* cooldown */ } }
+      await sleep(100);
+    }
+    return cryptLeave("time limit");
   }
 
   async function afterCombat(action, label) {

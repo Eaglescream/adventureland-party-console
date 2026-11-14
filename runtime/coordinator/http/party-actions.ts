@@ -123,7 +123,15 @@ export function createPartyActionRoutes(state: PartyActionState, ports: PartyAct
     const names = ports.members().filter((name) => ports.active().includes(name));
     const holder = typeof body.holder === "string" ? body.holder : "";
     if (!names.includes(holder)) return res.status(400).json({ error: "holder must be an online party member", online: names });
-    for (const name of names) state.commands[name] = { id: ports.nextCommand(), type: "crypt-enter", holder };
+    const hunt = {
+      mobs: Array.isArray(body.mobs) ? body.mobs.filter((m): m is string => typeof m === "string" && /^[a-z0-9_]+$/i.test(m)) : [],
+      avoid: Array.isArray(body.avoid) ? body.avoid.filter((m): m is string => typeof m === "string" && /^[a-z0-9_]+$/i.test(m)) : [],
+      center: travelLocation(requestObject(body.center)) ?? undefined,
+      minHp: Number(body.minHp) > 0 && Number(body.minHp) < 1 ? Number(body.minHp) : undefined,
+      huntSeconds: Number(body.huntSeconds) > 0 ? Math.min(3600, Number(body.huntSeconds)) : undefined,
+      scout: body.scout === true,
+    };
+    for (const name of names) state.commands[name] = { id: ports.nextCommand(), type: "crypt-enter", holder, ...hunt };
     ports.persist();
     return res.json({ ok: true, holder, queued: names });
   }

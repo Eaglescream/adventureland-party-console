@@ -1,5 +1,6 @@
 "use client";
 import { CaveEventRow } from './dungeon-settings';
+import { CryptRow } from './crypt-row';
 import { memo, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { EventLimitsDialog } from "./event-limits-dialog";
@@ -106,7 +107,9 @@ export const EventSelectionControl = memo(function EventSelectionControl({ state
     <PopoverTrigger className="cursor-pointer rounded border border-slate-500 bg-[#101c1a] px-2 py-1 text-xs text-emerald-100 hover:bg-[#20332e]">Events ({selected.length}) ▾</PopoverTrigger>
     <PopoverContent align="start" className="max-h-[min(40rem,var(--available-height))] w-[30rem] max-w-[calc(100vw-1rem)] flex flex-col overflow-hidden rounded border border-slate-500 bg-[#101c1a] p-3 text-xs text-emerald-50 shadow-xl">
       {policy.inherited && <p className="mb-2 text-amber-200">Using {policy.source}’s events</p>}
+      <p className="mb-1 font-mono text-[10px] uppercase text-emerald-300">Dungeons</p>
       <CaveEventRow />
+      <CryptRow />
       <p className="mt-2 text-slate-300">Higher numbers attend first. Drag to reorder.</p>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       <div ref={listRef} className="mt-2 min-h-0 space-y-2 overflow-y-auto"

@@ -20,3 +20,47 @@ test('Follower tritt der Instanz des Key-Traegers bei (ohne eigenen Key)',async(
  const c=world({character:{name:'EagleMage',items:[]},party:{EagleHeal:{map:'crypt','in':'crypt_77'}}});await c.cryptEnter({holder:'EagleHeal'});
  assert.equal(c.calls[1][2].place,'crypt');assert.equal(c.calls[1][2].name,'crypt_77');
 });
+
+function huntWorld(over){
+ over=over||{};const calls=[],logs=[];
+ const character=Object.assign({name:'EagleRogue',ctype:'rogue',map:'crypt',x:0,y:0,hp:5000,max_hp:5000,range:36,rip:false,items:[]},over.character||{});
+ const entities=over.entities||{};
+ const c=vm.createContext({character,calls,logs,runtimeCurrent:()=>true,sleep:async()=>{c.ticks++;c.clock+=500;if(c.ticks>over.maxTicks||c.ticks>400)throw new Error('loop did not end');},ticks:0,clock:1000000,
+  G:{maps:{cave:{doors:[],spawns:[]}}},distance:(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),
+  smart_move:(p)=>{calls.push(['move',Math.round(p.x),Math.round(p.y)]);character.x=p.x;character.y=p.y;return Promise.resolve();},
+  stop:async()=>{calls.push(['stop']);},
+  use_skill:async(s)=>{calls.push(['skill',s]);if(s==='use_town')character.map='main';},respawn:async()=>{},
+  can_attack:()=>true,attack:async(t)=>{calls.push(['attack',t.mtype]);if(over.killOnAttack){t.dead=true;}},heal:async(a)=>{calls.push(['heal',a.name]);a.hp=a.max_hp;},
+  game_log:(m)=>logs.push(m),Date:{now:()=>c.clock},Object,Math,String,Number,Array,
+  parent:{entities,party:over.party||{EagleRogue:{},EagleHeal:{}}}});
+ for(const n of ['cryptThreat','cryptTarget','cryptWeakestAlly','cryptLeave','cryptHunt'])vm.runInContext(namedFunction(source,n),c);
+ return c;
+}
+const vb=(id,x,y,extra)=>Object.assign({type:'monster',mtype:'vbat',x,y,hp:156000,visible:true,dead:false,id},extra||{});
+test('Gefahr: wenig HP, Mitglied tot, nicht gewaehlter Boss in 450 Einheiten',()=>{
+ let c=huntWorld({character:{hp:2000},entities:{}});assert.equal(c.cryptThreat({minHp:0.5}),'low HP');
+ c=huntWorld({entities:{x:{type:'character',name:'EagleHeal',rip:true}}});assert.match(c.cryptThreat({}),/ally down: EagleHeal/);
+ c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:300,y:0,hp:1}}});assert.match(c.cryptThreat({avoid:['a6']}),/boss near: a6/);
+ c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:900,y:0,hp:1}}});assert.equal(c.cryptThreat({avoid:['a6']}),null);
+ c=huntWorld({entities:{b:{type:'monster',mtype:'vbat',x:100,y:0,hp:1}}});assert.equal(c.cryptThreat({avoid:['a6']}),null);
+});
+test('Ziel: naechster gewaehlter Mob, tote und fremde Sorten werden ignoriert',()=>{
+ const c=huntWorld({entities:{far:vb('far',500,0),near:vb('near',100,0),dead:vb('dead',10,0,{dead:true}),boss:{type:'monster',mtype:'a2',x:5,y:0,hp:9,visible:true}}});
+ assert.equal(c.cryptTarget(['vbat']).id,'near');assert.equal(c.cryptTarget(['a5']),null);
+});
+test('Scout geht 400 Einheiten vor den Bereich, meldet die Monster und verlaesst die Crypt per Town',async()=>{
+ const c=huntWorld({entities:{v1:vb('v1',800,-385)}});await c.cryptHunt({scout:true});
+ assert.deepEqual(c.calls[0],['move',791,-385]);assert.ok(c.logs.some(l=>/Crypt scout: 1 monsters visible: vbat@800,-385/.test(l)));assert.ok(c.calls.some(x=>x[1]==='use_town'));assert.equal(c.character.map,'main');
+});
+test('Kampf: greift nur gewaehlte Mobs an und geht bei wenig HP sofort heraus',async()=>{
+ const c=huntWorld({entities:{v1:vb('v1',1190,-385),boss:{type:'monster',mtype:'a2',x:1200,y:-385,hp:9,visible:true}},killOnAttack:true,maxTicks:200});
+ await c.cryptHunt({mobs:['vbat'],avoid:[],huntSeconds:120});
+ assert.ok(c.calls.some(x=>x[0]==='attack'&&x[1]==='vbat'));assert.ok(!c.calls.some(x=>x[0]==='attack'&&x[1]==='a2'));assert.equal(c.character.map,'main');
+ const low=huntWorld({character:{hp:1000},entities:{v1:vb('v1',1190,-385)}});await low.cryptHunt({mobs:['vbat']});
+ assert.ok(!low.calls.some(x=>x[0]==='attack'));assert.ok(low.logs.some(l=>/leaving \(low HP\)/.test(l)));
+});
+test('Priest heilt zuerst das schwaechste Mitglied unter 75 %',async()=>{
+ const c=huntWorld({character:{name:'EagleHeal',ctype:'priest',range:197},party:{EagleHeal:{},EagleRogue:{}},
+  entities:{EagleRogue:{type:'character',name:'EagleRogue',hp:2000,max_hp:5000,x:1180,y:-385},v1:vb('v1',1190,-385)},killOnAttack:true,maxTicks:200});
+ await c.cryptHunt({mobs:['vbat'],huntSeconds:120});assert.equal(c.calls.find(x=>x[0]==='heal')[1],'EagleRogue');
+});
