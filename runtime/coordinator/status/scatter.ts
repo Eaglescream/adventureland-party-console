@@ -92,6 +92,8 @@ function refreshBreak(state: ScatterState, statuses: ScatterStatus[], now: numbe
 
 function selectMode(state: ScatterState, monster: string | null): string {
   if (state.farmingPolicy === "default") return "default";
+  // Hunt: immer die Gruppenlogik (Priest-Anker, Heilung, Energize). Gelernte Scatter-Typen (snake, goo, stoneworm ...) gelten nur im Automatik-Farmen.
+  if (state.farmingPolicy === "hunt") return "default";
   if (state.farmingPolicy === "scatter") return "scatter";
   return !state.scatterBreakTarget && monster && state.scatterMonsterTypes.includes(monster)
     ? "scatter"

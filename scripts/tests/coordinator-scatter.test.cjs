@@ -26,3 +26,11 @@ test('membership change resets learning; explicit policy still overrides automat
  assert.deepEqual(s.scatterMonsterTypes,[]);assert.equal(s.scatterEpoch,3);assert.equal(s.partyFarmingMode,'default');
  s.farmingPolicy='scatter';observeScatter(s,['P'],{},undefined,[],101);assert.equal(s.partyFarmingMode,'scatter');
 });
+
+test('Hunt-Richtlinie erzwingt Gruppenlogik, auch fuer gelernte Scatter-Typen; Auto und explizites Scatter bleiben',()=>{
+ const mk=policy=>({...state(),farmingPolicy:policy});
+ const auth={name:'P',farmingMonsterType:'goo'};
+ const h=mk('hunt');observeScatter(h,['P','W'],{P:auth},auth,[],100);assert.equal(h.partyFarmingMode,'default');
+ const a=mk('auto');observeScatter(a,['P','W'],{P:auth},auth,[],100);assert.equal(a.partyFarmingMode,'scatter');
+ const x=mk('scatter');observeScatter(x,['P','W'],{P:auth},auth,[],100);assert.equal(x.partyFarmingMode,'scatter');
+});
