@@ -2944,6 +2944,7 @@
       activeCombatTarget: activeCombatTarget(),
       engagedCombatTarget:engagedCombatTarget(),
       combatTrace: root.__partyCombatTrace || [],
+      combatMoves: typeof combatMoveReport === "function" ? combatMoveReport() : null,
       recovery: root.partyCombatState && root.partyCombatState.recovery || null,
       eventWalkFailure: root.__partyEventWalkFailure || null,
       lastCommandId: lastCommand,
@@ -17243,6 +17244,7 @@
   }
   function holdFormation(reference, reason) {
     if(independentApproachOwnsJourney())return true;
+    recordCombatMove(null, "hold", reason);
     var destination=kiteState.destination;
     if(destination && character.moving && Math.hypot(character.going_x-destination.x,character.going_y-destination.y)<2) {
       try {Promise.resolve(stop("move")).catch(function(){});}catch(_){}
@@ -17720,6 +17722,36 @@
     formationState.approachProgress = null; formationState.approachIdentity = null; formationState.recovery = null;
     kiteState.targetId = null; kiteState.destination = null; kiteState.mode = "idle";
   }
+  // Entscheidungs-Mitschnitt: welche Regel (Modus + aufrufende Funktion) bewegt diesen Charakter wie oft und wie weit, in welchem Abstand zum Priest.
+  // Reine Beobachtung, aendert nichts am Verhalten. Fenster 15 min, danach Neustart der Zaehler.
+  var combatMoveLog = { since: 0, stats: {}, recent: [] };
+  function recordCombatMove(destination, mode, caller) {
+    try {
+      var now = Date.now();
+      if (!combatMoveLog.since || now - combatMoveLog.since > 900000) combatMoveLog = { since: now, stats: {}, recent: [] };
+      var priest = null;
+      try { priest = formationMembers().filter(function (m) { return m.ctype === "priest" && m.name !== character.name; })[0] || null; } catch (_) { priest = null; }
+      var gap = priest ? Math.hypot(character.x - priest.x, character.y - priest.y) : null;
+      var step = destination ? Math.hypot(destination.x - character.x, destination.y - character.y) : 0;
+      var key = String(mode) + " < " + String(caller);
+      var entry = combatMoveLog.stats[key];
+      if (!entry) { if (Object.keys(combatMoveLog.stats).length >= 40) return; entry = combatMoveLog.stats[key] = { n: 0, dist: 0, gapSum: 0, gapN: 0 }; }
+      entry.n++; entry.dist += step;
+      if (gap != null) { entry.gapSum += gap; entry.gapN++; }
+      combatMoveLog.recent.push({ at: now, k: key, x: Math.round(character.x), y: Math.round(character.y),
+        tx: destination ? Math.round(destination.x) : null, ty: destination ? Math.round(destination.y) : null,
+        gap: gap == null ? null : Math.round(gap), hp: Math.round(100 * (Number(character.hp) || 0) / Math.max(1, Number(character.max_hp) || 1)) });
+      if (combatMoveLog.recent.length > 24) combatMoveLog.recent.shift();
+    } catch (_) { /* reine Beobachtung */ }
+  }
+  function combatMoveReport() {
+    var out = {};
+    Object.keys(combatMoveLog.stats).forEach(function (key) {
+      var e = combatMoveLog.stats[key];
+      out[key] = { n: e.n, dist: Math.round(e.dist), gap: e.gapN ? Math.round(e.gapSum / e.gapN) : null };
+    });
+    return { since: combatMoveLog.since, stats: out, recent: combatMoveLog.recent.slice(-12) };
+  }
   function sendCombatMove(target, destination, mode) {
     if(independentApproachOwnsJourney())return true;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
@@ -17729,6 +17761,7 @@
     if (old && character.moving && Math.hypot(old.x - destination.x, old.y - destination.y) < 2 &&
         Math.hypot(character.x - old.x, character.y - old.y) > Math.max(4, character.speed * 0.25)) return true;
     kiteState.destination = destination; kiteState.lastMoveAt = now; kiteState.mode = mode;
+    try { var callerMatch = /at (?:async )?([\w$.]+)/.exec(String(new Error().stack || "").split("\n")[2] || ""); recordCombatMove(destination, mode, callerMatch ? callerMatch[1] : "?"); } catch (_) { /* Beobachtung */ }
     root.partyCombatPosition = { at: now, target: target.id, distance: combatDistance(target),
       desiredRange: desiredCombatRange(), mode: mode, movementOwner: "combat", intent:"approach", destination:destination, issuedAt:now };
     try { Promise.resolve(move(destination.x, destination.y)).catch(function (error) {
