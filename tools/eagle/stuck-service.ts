@@ -1,6 +1,6 @@
 // Haengende Kaempfer automatisch nachholen: wer laenger untaetig ist, nicht kaempft und weit vom Anfuehrer entfernt steht,
 // bekommt denselben Befehl wie der Knopf "Return to leader" (POST /party-api/command {type: "return-leader"}).
-import { createStuckTracker, type Seen } from "../../runtime/party-health-stuck.ts";
+import { createStuckTracker, EVENT_RETURN_IDLE_MS, type Seen } from "../../runtime/party-health-stuck.ts";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -8,7 +8,7 @@ import path from "node:path";
 type AnyObj = Record<string, any>;
 export interface StuckEvent { at: number; name: string; detail: string }
 
-export function seenFrom(state: AnyObj, now: number): { members: Seen[]; leader: string; paused: string } {
+export function seenFrom(state: AnyObj, now: number): { members: Seen[]; leader: string; paused: string; idleMs?: number } {
   const leader = String(state.leader || "");
   const lead = state.characters?.[leader];
   const names: string[] = Array.isArray(lead?.gameParty) ? lead.gameParty : [];
@@ -21,10 +21,11 @@ export function seenFrom(state: AnyObj, now: number): { members: Seen[]; leader:
   }
   // Absichtliche Gruppentrennung oder fremde Ablaeufe: nichts anfassen.
   let paused = "";
-  if (state.eventReturn?.phase) paused = "Event-Rueckweg";
-  else if (state.townCycle) paused = "Town-Zyklus";
+  // Event-Rueckweg: nicht pausieren (dort hing die Gruppe 40 min auf einen Nachzuegler), aber laenger warten.
+  const idleMs = state.eventReturn?.phase ? EVENT_RETURN_IDLE_MS : undefined;
+  if (state.townCycle) paused = "Town-Zyklus";
   else if (state.farmingPolicy === "scatter") paused = "Scatter-Modus";
-  return { members, leader, paused };
+  return { members, leader, paused, idleMs };
 }
 
 export function createStuckService(_root: string, data: string, port = 3010) {
@@ -46,10 +47,10 @@ export function createStuckService(_root: string, data: string, port = 3010) {
     if (busy || !enabled) return; busy = true;
     try {
       const state = await api("/party-api/state"), now = Date.now();
-      const { members, leader, paused } = seenFrom(state, now);
+      const { members, leader, paused, idleMs } = seenFrom(state, now);
       let crypt = false;
       try { const c = await api("/eagle/crypt"); crypt = !!c.run && c.run.phase !== "idle"; } catch { /* Dienst optional */ }
-      const stuck = tracker.observe(members, leader, !!paused || crypt, now);
+      const stuck = tracker.observe(members, leader, !!paused || crypt, now, idleMs);
       lastMessage = paused ? `Pausiert: ${paused}` : crypt ? "Pausiert: Crypt-Lauf" : "Ueberwacht";
       for (const name of stuck) {
         const me = members.find((m) => m.name === name)!, lead = members.find((m) => m.name === leader)!;

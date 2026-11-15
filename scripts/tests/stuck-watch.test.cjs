@@ -30,7 +30,7 @@ function state(over){const now=Date.now();return Object.assign({leader:'EagleHea
  EagleRogue:{ctype:'rogue',map:'spookytown',x:0,y:0,seenAt:now},EagleMage:{ctype:'mage',map:'main',x:130,y:-410,seenAt:now},EagleSell:{ctype:'merchant',map:'main',x:0,y:0,seenAt:now}}},over||{});}
 test('seenFrom: nur die Gruppe des Anfuehrers ohne Haendler; Pausengruende',()=>{
  assert.deepEqual(seenFrom(state(),Date.now()).members.map(m=>m.name),['EagleHeal','EagleRogue','EagleMage']);
- assert.equal(seenFrom(state({eventReturn:{phase:'x'}}),Date.now()).paused,'Event-Rueckweg');assert.equal(seenFrom(state({farmingPolicy:'scatter'}),Date.now()).paused,'Scatter-Modus');
+ assert.equal(seenFrom(state({eventReturn:{phase:'x'}}),Date.now()).paused,'');assert.equal(seenFrom(state({eventReturn:{phase:'x'}}),Date.now()).idleMs,600000);assert.equal(seenFrom(state({farmingPolicy:'scatter'}),Date.now()).paused,'Scatter-Modus');
 });
 test('Dienst schickt return-leader fuer den haengenden Kaempfer (derselbe Befehl wie der Knopf)',async()=>{
  const posts=[];const st=state();const server=http.createServer((req,res)=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>{if(req.method==='POST')posts.push([req.url,JSON.parse(b||'{}')]);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(req.url==='/party-api/state'?st:req.url==='/eagle/crypt'?{run:{phase:'idle'}}:{ok:true}));});});
@@ -45,4 +45,9 @@ test('seenFrom: die Dungeon-Beobachtung ist bei jedem Charakter da (cave: null =
  const idle=state();for(const n of ['EagleHeal','EagleRogue','EagleMage'])idle.characters[n].dungeon={protocol:1,supported:true,cave:null};
  assert.ok(seenFrom(idle,Date.now()).members.every(m=>!m.busy));
  idle.characters.EagleRogue.dungeon.cave={run:'r1'};assert.equal(seenFrom(idle,Date.now()).members.find(m=>m.name==='EagleRogue').busy,true);
+});
+test('Event-Rueckweg: Nachzuegler wird erst nach 10 min Stillstand nachgeholt, nicht nach 3',()=>{
+ const t=createStuckTracker();const ms=[seen('Heal',{x:900}),seen('Rogue')];const IDLE=600000;
+ let early=[];for(let now=0;now<=5*M;now+=20000)early.push(...t.observe(ms,'Heal',false,now,IDLE));assert.deepEqual(early,[]);
+ let late=[];for(let now=5*M;now<=12*M;now+=20000)late.push(...t.observe(ms,'Heal',false,now,IDLE));assert.ok(late.includes('Rogue'));
 });
