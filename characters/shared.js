@@ -17391,7 +17391,11 @@
     }
     var step = Math.max(1, Number(character.speed || 40) * 0.6);
     var meleeReady=formationMelee(character) && is_in_range(reference);
-    var recoveryCandidate = meleeReady ? false : recoverFormationCorner(reference, priest, selfPriest, members, step);
+    // Fernkaempfer (Mage) in Angriffsreichweite und nah beim Priest (<= 70) haben nichts zu "umgehen": die Wand-Umgehung (recoverFormationCorner)
+    // wertete den Abstand zum Wunschpunkt als festgefahrene Annaeherung und schickte den Mage im Dauerlauf hin und her.
+    var settledRanged = !selfPriest && !formationMelee(character) && is_in_range(reference) &&
+      formationDistance(character, priest) <= 70 && !formationFrame.attackers.length;
+    var recoveryCandidate = meleeReady || settledRanged ? false : recoverFormationCorner(reference, priest, selfPriest, members, step);
     // A stalled healer can fence in the warrior even when its own straight line is clear.
     // Recovery must respond to the party's inability to engage, not only a wall hit.
     var stalled=formationState.approachProgress && Date.now()-formationState.approachProgress.at>=1500;
@@ -17889,7 +17893,7 @@
 
   // Sammelpunkt des Priests (Tank-Modus). Rein: Schwerpunkt der uebergebenen Punkte, auf den Bereich begrenzt, mit Traegheit
   // (nur bei mehr als ANCHOR_SHIFT Verschiebung und hoechstens alle ANCHOR_REFRESH_MS), damit die Gruppe nicht jedem Mob hinterherlaeuft.
-  var ANCHOR_RADIUS = 30, ANCHOR_SHIFT = 70, ANCHOR_REFRESH_MS = 4000, ANCHOR_MARGIN = 40, ANCHOR_REACH = 450, TANK_CALM_MS = 2000;
+  var ANCHOR_RADIUS = 30, ANCHOR_SHIFT = 100, ANCHOR_REFRESH_MS = 4000, ANCHOR_MARGIN = 40, ANCHOR_REACH = 450, TANK_CALM_MS = 2000;
   var anchorState = { x: null, y: null, at: 0, dangerAt: 0 };
   function anchorPoint(points, box, previous, now, fallback) {
     if (!points || !points.length) return previous || fallback || null;
