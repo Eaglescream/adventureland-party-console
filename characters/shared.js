@@ -17855,19 +17855,22 @@
   function tankAnchorMove(reference) {
     try {
       var now = Date.now();
-      if (character.ctype !== "priest" || character.cave || !partyLocation || farmingMode === "scatter" || joinedEvent || eventTraveling || !reference) return false;
+      // Hunt: Die Hunt-Ziele liegen oft weit ueber den Farm-Bereich verstreut; der Priest sammelt sie wie im Auto-Farm am Schwerpunkt (Massenpull),
+      // damit Mage (Energize 320) und Rogue (Heilreichweite) bei ihm bleiben. Gefahrenpruefung (threatIsLow) bleibt unveraendert.
+      var huntLead = !!(reference && typeof huntCombatTarget !== "undefined" && huntCombatTarget && reference.mtype === huntCombatTarget);
+      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || joinedEvent || eventTraveling || !reference) return false;
       if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; return false; }
       if (now - anchorState.dangerAt < TANK_CALM_MS) return false;
-      if (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100)) return false;
-      var wanted = {}, ids = (partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]);
+      if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) return false;
+      var wanted = {}, ids = huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
       ids.forEach(function (id) { wanted[id] = true; });
       var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
         return e && e.type === "monster" && e.visible && !e.dead && wanted[e.mtype] && (!e.map || e.map === character.map) &&
-          Math.hypot(e.x - character.x, e.y - character.y) <= ANCHOR_REACH && inFarmArea(e, partyLocation, 0) && !roamingRareTarget(e, partyLocation);
+          Math.hypot(e.x - character.x, e.y - character.y) <= ANCHOR_REACH && (huntLead || (inFarmArea(e, partyLocation, 0) && !roamingRareTarget(e, partyLocation)));
       }).map(function (e) { return { x: e.x, y: e.y }; });
       var box = null;
-      try { box = root.partyFarmingZones && root.partyFarmingZones.bounds ? root.partyFarmingZones.bounds(partyLocation) : null; } catch (_) { box = null; }
-      var next = anchorPoint(points, box, anchorState.x == null ? null : anchorState, now, { x: partyLocation.x, y: partyLocation.y, at: now });
+      try { box = !huntLead && root.partyFarmingZones && root.partyFarmingZones.bounds ? root.partyFarmingZones.bounds(partyLocation) : null; } catch (_) { box = null; }
+      var next = anchorPoint(points, box, anchorState.x == null ? null : anchorState, now, huntLead ? { x: character.x, y: character.y, at: now } : { x: partyLocation.x, y: partyLocation.y, at: now });
       if (!next || !isFinite(next.x) || !isFinite(next.y)) return false;
       anchorState.x = next.x; anchorState.y = next.y; anchorState.at = next.at;
       var gap = Math.hypot(character.x - next.x, character.y - next.y);

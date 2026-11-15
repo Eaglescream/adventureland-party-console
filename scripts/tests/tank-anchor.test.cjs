@@ -2,15 +2,15 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {namedFunction}=require('./helpers/named-function.cjs');
 const source=fs.readFileSync('characters/shared.js','utf8');
 const FN=['kiteDamageMultiplier','kiteThreat','threatIsLow','anchorPoint','tankAnchorMove'];
-function ctx({hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
+function ctx({huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
  const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,mtype:'bat',x:1200,y:0,...m};});
  const calls={moves:[],holds:0};
  const c=vm.createContext({
   KITE_SAFE_HEALTH:0.6,KITE_LOOKAHEAD_S:3,KITE_SAFE_PROJECTED:0.5,KITE_SAFE_HIT:0.35,
-  G:{monsters:{bat:{attack:50,frequency:1.6,damage_type:'physical'},hard:{attack:3000,frequency:1,damage_type:'physical'}}},
+  G:{monsters:{snake:{attack:50,frequency:1.6,damage_type:'physical'},bat:{attack:50,frequency:1.6,damage_type:'physical'},hard:{attack:3000,frequency:1,damage_type:'physical'}}},
   character:{name:'Heal',ctype:'priest',hp,max_hp:5000,armor:296,resistance:401,x:1000,y:-300,map:'cave',cave,...character},
   parent:{entities},partyLocation:location===undefined?{map:'cave',x:1244,y:-22,monsterIds:['bat']}:location,
-  farmingMode:'default',joinedEvent:null,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
+  huntCombatTarget:huntTarget,farmingMode:'default',joinedEvent:null,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
   root:{partyFarmingZones:{bounds:()=>[1068,-123,1420,78]},partyCombatPosition:{}},
   roamingRareTarget:()=>rare,inFarmArea:()=>true,can_move_to:()=>reachable,
   sendCombatMove:(t,d,m)=>{calls.moves.push({d,m});c.root.partyCombatPosition={mode:m};return true;},
@@ -80,4 +80,21 @@ test('Der Formations-Loeser fragt den Tank-Modus nur fuer den Priest und vor der
  assert.match(body,/if \(selfPriest && tankAnchorMove\(reference\)\) return true;/);
  assert.ok(body.indexOf('tankAnchorMove(reference)')<body.indexOf('resetCombatMovement()'));
  assert.ok(body.indexOf('if (!reference) return false;')<body.indexOf('tankAnchorMove(reference)'));
+});
+
+test('Hunt: ohne Farm-Bereich und mit verstreuten Zielen sammelt der Priest sie am Schwerpunkt (Massenpull)',()=>{
+ const mobs=[{mtype:'snake',x:1500,y:100,target:'Heal'},{mtype:'snake',x:1560,y:140,target:'Heal'},{mtype:'snake',x:1440,y:60,target:'Heal'}];
+ const base={mobs,location:null,character:{x:1250,y:-100}};
+ const off=ctx({...base});assert.equal(off.tankAnchorMove({id:'r',mtype:'snake',x:1500,y:100}),false,'ohne Hunt: kein Bereich, kein Anker');
+ const c=ctx({...base,huntTarget:'snake'});assert.equal(c.tankAnchorMove({id:'r',mtype:'snake',x:1500,y:100}),true);
+ assert.equal(c.calls.moves.length,1);assert.equal(Math.round(c.calls.moves[0].d.x),1500);assert.equal(Math.round(c.calls.moves[0].d.y),100);
+});
+test('Hunt: Mobs anderer Art und ausserhalb der Reichweite zaehlen nicht in den Schwerpunkt',()=>{
+ const mobs=[{mtype:'snake',x:1300,y:0,target:'Heal'},{mtype:'bat',x:3000,y:0},{mtype:'snake',x:9000,y:0}];
+ const c=ctx({mobs,location:{map:'cave',x:0,y:0},huntTarget:'snake',character:{x:1000,y:-300}});
+ assert.equal(c.tankAnchorMove({id:'r',mtype:'snake',x:1300,y:0}),true);assert.equal(Math.round(c.calls.moves[0].d.x),1300);
+});
+test('Hunt: gefaehrliche Mobs (threatIsLow false) werden nicht massengezogen',()=>{
+ const c=ctx({mobs:[{mtype:'hard',x:1300,y:0,target:'Heal'}],huntTarget:'hard',location:null,character:{x:1000,y:-300}});
+ assert.equal(c.tankAnchorMove({id:'r',mtype:'hard',x:1300,y:0}),false);
 });
