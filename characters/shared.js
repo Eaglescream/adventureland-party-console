@@ -13254,6 +13254,25 @@
       attackReachable:eventCombatReachable(target),observedAt:Date.now()+coordinatorClockOffset};
   }
 
+  // Events mit eigener Kampflogik (Boss-Phasen, Teams, Streifen) bleiben unangetastet; fuer alle anderen gilt wie im Auto-Farm: Gruppe beim Priest halten.
+  var EVENT_LEASH = 250;
+  var EVENT_OWN_LOGIC = { abtesting: 1, goobrawl: 1, mrgreen: 1, mrpumpkin: 1, horseman: 1, franky: 1 };
+  function eventGroupLogic(name) { return !!name && !EVENT_OWN_LOGIC[name]; }
+  /** Wenn dieser Charakter nicht der Priest ist: Position des Priests der Gruppe (frisch, gleiche Karte), sonst null. */
+  function eventLeashPoint() {
+    try {
+      if (character.ctype === "priest" || !eventGroupLogic(joinedEvent) || character.cave || (typeof frankyCombatActive === "function" && frankyCombatActive())) return null;
+      var priest = formationMembers().filter(function (m) { return m.ctype === "priest" && m.name !== character.name; })[0];
+      return priest && isFinite(priest.x) && isFinite(priest.y) ? { x: priest.x, y: priest.y } : null;
+    } catch (_) { return null; }
+  }
+  /** Ziele in Reichweite des Priests bevorzugen; ist keines in Reichweite (Boss weit weg, Priest festgesetzt), gilt die alte Auswahl. */
+  function leashEventTargets(targets, point, leash) {
+    if (!point || !targets || !targets.length) return targets;
+    var near = targets.filter(function (t) { return Math.hypot(t.x - point.x, t.y - point.y) <= leash; });
+    return near.length ? near : targets;
+  }
+
   function nearestEventTarget() {
     if (joinedEvent && !eventSelected(joinedEvent) || travellingEventName && !eventSelected(travellingEventName)) return null;
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) {
@@ -13342,6 +13361,7 @@
       });
       return targets[0] || null;
     }
+    targets = leashEventTargets(targets, eventLeashPoint(), EVENT_LEASH);
     targets.sort(function (a, b) {
       var typePriority = eventTargetTypes.indexOf(a.mtype) - eventTargetTypes.indexOf(b.mtype);
       return typePriority || Math.hypot(a.x - character.x, a.y - character.y) -
@@ -17858,11 +17878,13 @@
       // Hunt: Die Hunt-Ziele liegen oft weit ueber den Farm-Bereich verstreut; der Priest sammelt sie wie im Auto-Farm am Schwerpunkt (Massenpull),
       // damit Mage (Energize 320) und Rogue (Heilreichweite) bei ihm bleiben. Gefahrenpruefung (threatIsLow) bleibt unveraendert.
       var huntLead = !!(reference && typeof huntCombatTarget !== "undefined" && huntCombatTarget && reference.mtype === huntCombatTarget);
-      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || joinedEvent || eventTraveling || !reference) return false;
+      var eventLead = !!(reference && joinedEvent && !eventTraveling && typeof eventGroupLogic === "function" && eventGroupLogic(joinedEvent) && eventTargetTypes.indexOf(reference.mtype) >= 0);
+      huntLead = huntLead || eventLead;
+      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) return false;
       if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; return false; }
       if (now - anchorState.dangerAt < TANK_CALM_MS) return false;
       if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) return false;
-      var wanted = {}, ids = huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
+      var wanted = {}, ids = eventLead ? eventTargetTypes.slice() : huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
       ids.forEach(function (id) { wanted[id] = true; });
       var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
         return e && e.type === "monster" && e.visible && !e.dead && wanted[e.mtype] && (!e.map || e.map === character.map) &&
@@ -17999,6 +18021,7 @@
   async function approachCombatTarget(target) {
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return frankyMovementTick(target);
     if (!target || target.dead) { eventCombatDetour=null; return false; }
+    if (character.ctype === "priest" && joinedEvent && eventGroupLogic(joinedEvent) && tankAnchorMove(target)) return true;
     var delta = combatDistance(target) - desiredCombatRange();
     var tolerance = Math.min(3, Math.max(0.5, Number(character.range) * 0.01));
     if (Math.abs(delta) <= tolerance && is_in_range(target)) { eventCombatDetour=null; return false; }

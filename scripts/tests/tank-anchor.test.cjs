@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {namedFunction}=require('./helpers/named-function.cjs');
 const source=fs.readFileSync('characters/shared.js','utf8');
-const FN=['kiteDamageMultiplier','kiteThreat','threatIsLow','anchorPoint','tankAnchorMove'];
-function ctx({huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
+const FN=['eventGroupLogic','leashEventTargets','kiteDamageMultiplier','kiteThreat','threatIsLow','anchorPoint','tankAnchorMove'];
+function ctx({joined=null,eventTypes=[],huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
  const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,mtype:'bat',x:1200,y:0,...m};});
  const calls={moves:[],holds:0};
  const c=vm.createContext({
@@ -10,14 +10,14 @@ function ctx({huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=f
   G:{monsters:{snake:{attack:50,frequency:1.6,damage_type:'physical'},bat:{attack:50,frequency:1.6,damage_type:'physical'},hard:{attack:3000,frequency:1,damage_type:'physical'}}},
   character:{name:'Heal',ctype:'priest',hp,max_hp:5000,armor:296,resistance:401,x:1000,y:-300,map:'cave',cave,...character},
   parent:{entities},partyLocation:location===undefined?{map:'cave',x:1244,y:-22,monsterIds:['bat']}:location,
-  huntCombatTarget:huntTarget,farmingMode:'default',joinedEvent:null,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
+  huntCombatTarget:huntTarget,eventTargetTypes:eventTypes,farmingMode:'default',joinedEvent:joined,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
   root:{partyFarmingZones:{bounds:()=>[1068,-123,1420,78]},partyCombatPosition:{}},
   roamingRareTarget:()=>rare,inFarmArea:()=>true,can_move_to:()=>reachable,
   sendCombatMove:(t,d,m)=>{calls.moves.push({d,m});c.root.partyCombatPosition={mode:m};return true;},
   holdFormation:()=>{calls.holds++;c.root.partyCombatPosition={mode:'formation-hold'};return true;},
   Date:class extends Date{static now(){return now;}}});
  FN.forEach(n=>vm.runInContext(namedFunction(source,n),c));
- vm.runInContext('var ANCHOR_RADIUS=30,ANCHOR_SHIFT=70,ANCHOR_REFRESH_MS=4000,ANCHOR_MARGIN=40,ANCHOR_REACH=450,TANK_CALM_MS=2000;var anchorState={x:null,y:null,at:0,dangerAt:'+dangerAt+'};',c);
+ vm.runInContext('var EVENT_OWN_LOGIC={abtesting:1,goobrawl:1,mrgreen:1,mrpumpkin:1,horseman:1,franky:1};var ANCHOR_RADIUS=30,ANCHOR_SHIFT=70,ANCHOR_REFRESH_MS=4000,ANCHOR_MARGIN=40,ANCHOR_REACH=450,TANK_CALM_MS=2000;var anchorState={x:null,y:null,at:0,dangerAt:'+dangerAt+'};',c);
  c.calls=calls;return c;
 }
 const bat=(x,y,extra={})=>({mtype:'bat',x,y,target:'Heal',...extra});
@@ -97,4 +97,19 @@ test('Hunt: Mobs anderer Art und ausserhalb der Reichweite zaehlen nicht in den 
 test('Hunt: gefaehrliche Mobs (threatIsLow false) werden nicht massengezogen',()=>{
  const c=ctx({mobs:[{mtype:'hard',x:1300,y:0,target:'Heal'}],huntTarget:'hard',location:null,character:{x:1000,y:-300}});
  assert.equal(c.tankAnchorMove({id:'r',mtype:'hard',x:1300,y:0}),false);
+});
+
+test('Event: Priest sammelt Event-Ziele am Schwerpunkt, aber nur bei Events ohne eigene Kampflogik',()=>{
+ const mobs=[{mtype:'bat',x:1500,y:100,target:'Heal'},{mtype:'bat',x:1560,y:140,target:'Heal'},{mtype:'bat',x:1440,y:60,target:'Heal'}];
+ const base={mobs,location:null,character:{x:1250,y:-100},eventTypes:['bat']};
+ const c=ctx({...base,joined:'witchcipher'});assert.equal(c.tankAnchorMove({id:'r',mtype:'bat',x:1500,y:100}),true);assert.equal(c.calls.moves.length,1);
+ for(const own of ['goobrawl','franky','mrgreen','horseman','abtesting']){
+  const o=ctx({...base,joined:own});assert.equal(o.tankAnchorMove({id:'r',mtype:'bat',x:1500,y:100}),false,own);}
+ const wrong=ctx({...base,joined:'witchcipher',eventTypes:['snake']});assert.equal(wrong.tankAnchorMove({id:'r',mtype:'bat',x:1500,y:100}),false,'Ziel gehoert nicht zum Event');
+});
+test('Event-Leine: nur Ziele in 250 um den Priest; ist keins in Reichweite, bleibt die alte Auswahl',()=>{
+ const c=ctx();const ts=[{id:'a',x:100,y:0},{id:'b',x:600,y:0},{id:'c',x:200,y:100}];
+ assert.deepEqual(c.leashEventTargets(ts,{x:0,y:0},250).map(t=>t.id),['a','c']);
+ assert.deepEqual(c.leashEventTargets(ts,{x:5000,y:0},250).map(t=>t.id),['a','b','c']);
+ assert.deepEqual(c.leashEventTargets(ts,null,250).map(t=>t.id),['a','b','c']);
 });
