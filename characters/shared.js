@@ -17411,7 +17411,7 @@
     }
     var warrior = formationMelee(character);
     var mage = character.ctype === "mage";
-    var priestSpacing = 25;
+    var priestSpacing = 25, MAGE_HOLD = 70;
     var warriorPhaseBefore = formationState.warriorPhase;
     if (warrior) {
       if (!is_in_range(reference))
@@ -17527,8 +17527,10 @@
       }
     }
     if (((!avoiding && !mage && current.rangeError <= 3 && (!warrior || meleeReady)) ||
-        (mage && formationDistance(character, priest) <= priestSpacing && combatDistance(reference) <= Number(character.range) &&
-          (!heldClearance || heldClearance.risk === 0))) && !chased && current.coverage <= 0 && !current.facing) {
+        // Mage: beim Priest bleiben statt Nebenmobs zu umkreisen. Innerhalb der Haltezone (MAGE_HOLD) genuegt Angriffsreichweite und dass ihn niemand angreift;
+        // nur ganz nah am Priest (priestSpacing) gilt zusaetzlich der alte Abstand zu Nebenmobs. Wird er angegriffen (chased), weicht er wie bisher aus.
+        (mage && combatDistance(reference) <= Number(character.range) && (formationDistance(character, priest) <= MAGE_HOLD ||
+          formationDistance(character, priest) <= priestSpacing && (!heldClearance || heldClearance.risk === 0)))) && !chased && current.coverage <= 0 && !current.facing) {
       holdFormation(reference,"settled in formation");
       kiteState.targetId = null;
       if (warrior && formationState.warriorSegment) {

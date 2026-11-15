@@ -748,3 +748,14 @@ test('numeric intercept body preserves both pinned native combat distance contra
   assert.equal(c.distance(own,projected),c.distance(own,{...monster,...point}),version);
  }
 });
+
+test('mage bleibt beim Priest stehen (<= 70), auch wenn ein Nebenmob in der Naehe liegt und niemand ihn angreift (kein Dauer-Umlaufen)',()=>{
+ const {c,warrior:mage,priest,monster,entities,moves,now}=setup();mage.ctype='mage';mage.range=200;mage.x=0;mage.y=55;monster.target=null;
+ entities.B={id:'B',type:'monster',mtype:'goo',visible:true,x:25,y:85,range:20};
+ let held=0;for(let i=0;i<20;i++){now(10000+i*100);c.formationMove(monster);if(c.partyCombatPosition?.mode==='formation-hold')held++;}
+ assert.equal(moves.length,0,'kein Schritt: '+JSON.stringify(moves.slice(0,2)));assert.ok(held>=19);
+});
+test('mage ausserhalb der Haltezone (>70 vom Priest) laeuft weiter zum Priest',()=>{
+ const {c,warrior:mage,monster,moves}=setup();mage.ctype='mage';mage.range=200;mage.x=0;mage.y=140;monster.target=null;
+ c.formationMove(monster);assert.ok(moves.length&&moves.at(-1).y<140);
+});
