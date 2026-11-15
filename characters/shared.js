@@ -13361,7 +13361,7 @@
       });
       return targets[0] || null;
     }
-    targets = leashEventTargets(targets, eventLeashPoint(), EVENT_LEASH);
+    if (typeof leashEventTargets === "function") targets = leashEventTargets(targets, eventLeashPoint(), EVENT_LEASH);
     targets.sort(function (a, b) {
       var typePriority = eventTargetTypes.indexOf(a.mtype) - eventTargetTypes.indexOf(b.mtype);
       return typePriority || Math.hypot(a.x - character.x, a.y - character.y) -
