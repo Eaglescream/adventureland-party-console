@@ -92,8 +92,8 @@ function refreshBreak(state: ScatterState, statuses: ScatterStatus[], now: numbe
 
 function selectMode(state: ScatterState, monster: string | null): string {
   if (state.farmingPolicy === "default") return "default";
-  // Hunt: immer die Gruppenlogik (Priest-Anker, Heilung, Energize). Gelernte Scatter-Typen (snake, goo, stoneworm ...) gelten nur im Automatik-Farmen.
-  if (state.farmingPolicy === "hunt") return "default";
+  // Hunt: gelernte Scatter-Typen (Ein-Treffer-Monster: snake, goo, minimush, stoneworm, rat) bleiben im Scatter. Gemessen: mit erzwungener Gruppenlogik fielen
+  // die Kills/min dort auf etwa die Haelfte (goo 38 -> 22, stoneworm 29 -> 12, minimush 50 -> 23, rat 24 -> 17). Alle anderen Hunt-Ziele laufen mit der Gruppenlogik.
   if (state.farmingPolicy === "scatter") return "scatter";
   return !state.scatterBreakTarget && monster && state.scatterMonsterTypes.includes(monster)
     ? "scatter"
