@@ -10,8 +10,8 @@ test('Spawn-Tabelle summiert Eintraege je Karte, ueberspringt Instanzen; Obergre
  assert.equal(limitPerMin(t,'bat','nirgendwo').map,'cave','unbekannte Karte: beste');
 });
 test('Zeilen: Kills/min und Prozent der Obergrenze auf der aktuellen Karte; wenige Kills werden ausgelassen',()=>{
- const t=spawnTable(G);const rows=efficiencyRows(t,{at:1,seconds:300,map:'main',mode:'default',ctx:'farm:auto',party:['Heal'],kills:{bat:100,goo:2,osnake:3.0},metricKills:{bat:98}});
- assert.equal(rows.length,1);const r=rows[0];assert.equal(r.monster,'bat');assert.equal(r.perMin,20);assert.equal(r.limitPerMin,40);assert.equal(r.pct,50);assert.equal(r.bestMapLimit,140);assert.equal(r.metricKills,98);
+ const t=spawnTable(G);const rows=efficiencyRows(t,{at:1,seconds:300,map:'main',mode:'default',ctx:'farm:auto',party:['Heal'],kills:{bat:100,goo:2,osnake:3.0},creditKills:{bat:98}});
+ assert.equal(rows.length,1);const r=rows[0];assert.equal(r.monster,'bat');assert.equal(r.perMin,20);assert.equal(r.limitPerMin,40);assert.equal(r.pct,50);assert.equal(r.bestMapLimit,140);assert.equal(r.creditKills,98);
 });
 test('Zusammenfassung je Monster und Modus, nach Zeit gewichtet; Fenster vor sinceMs zaehlen nicht',()=>{
  const t=spawnTable(G);const mk=(at,mode,kills)=>({at,seconds:300,map:'main',mode,ctx:'x',party:[],rows:efficiencyRows(t,{at,seconds:300,map:'main',mode,ctx:'x',party:[],kills:{bat:kills}})});

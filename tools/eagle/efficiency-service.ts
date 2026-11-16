@@ -1,4 +1,5 @@
-// Kill-Effizienz-Protokoll: alle 5 min Kills je Monster (Deltas der Spiel-Zaehler monsterAchievementKills und, zum Gegenpruefen, der Konsolen-Metrik)
+// Kill-Effizienz-Protokoll: alle 5 min Kills je Monster (Konsolen-Metrik = echte Tode; zum Gegenpruefen die Deltas der Spiel-Zaehler monsterAchievementKills,
+// die Anteils-Gutschriften je Charakter sind und deshalb ueber der echten Zahl liegen)
 // gegen die rechnerische Obergrenze. Zeilen in data/kill-efficiency.jsonl, Abfrage unter GET /eagle/kill-efficiency?hours=24&monster=goo.
 import { efficiencyRows, spawnTable, summarize, limitPerMin, type Line, type Sample, type SpawnTable } from "../../runtime/gear-plan/efficiency.ts";
 import { gameData2 } from "./gear-live.ts";
@@ -71,8 +72,9 @@ export function createEfficiencyService(root: string, data: string, port = 3010)
       } catch { /* optional */ }
       const hunt = state.farmingPolicy === "hunt" ? `hunt:${state.monsterHunt?.stage}:${state.monsterHunt?.target ?? ""}` : "";
       const ev = leader?.joinedEvent ? `event:${leader.joinedEvent}` : "";
+      const primary = metricKills && Object.keys(metricKills).length ? metricKills : kills;
       const sample: Sample = { at: now, seconds, map: String(leader?.map || ""), mode: String(state.partyFarmingMode || "default"),
-        ctx: ev || hunt || `farm:${state.farmingPolicy || "auto"}`, party: names.map((n) => n.replace(/^Eagle/, "")), kills, metricKills, moves: movesFrom(state, names) };
+        ctx: ev || hunt || `farm:${state.farmingPolicy || "auto"}`, party: names.map((n) => n.replace(/^Eagle/, "")), kills: primary, creditKills: kills, moves: movesFrom(state, names) };
       const rows = efficiencyRows(table, sample);
       lastMessage = rows.length ? `${rows.length} Monster, ${sample.ctx}` : "keine Kills in der Spanne";
       if (rows.length) append({ t: new Date(now).toISOString(), at: now, seconds: Math.round(seconds), map: sample.map, mode: sample.mode, ctx: sample.ctx, party: sample.party, rows, moves: sample.moves });

@@ -26,10 +26,10 @@ export function limitPerMin(table: SpawnTable, monster: string, map?: string): L
 }
 export interface Sample {
   at: number; seconds: number; map: string; mode: string; ctx: string; party: string[];
-  kills: Record<string, number>; metricKills?: Record<string, number>;
+  kills: Record<string, number>; creditKills?: Record<string, number>;
   moves?: Record<string, { dist: number; top: string }>;
 }
-export interface Row { monster: string; kills: number; metricKills: number | null; perMin: number; map: string; spawns: number | null; respawn: number | null;
+export interface Row { monster: string; kills: number; creditKills: number | null; perMin: number; map: string; spawns: number | null; respawn: number | null;
   limitPerMin: number | null; bestMapLimit: number | null; pct: number | null }
 export const MIN_KILLS = 5;
 export function efficiencyRows(table: SpawnTable, sample: Sample): Row[] {
@@ -38,7 +38,7 @@ export function efficiencyRows(table: SpawnTable, sample: Sample): Row[] {
     if (!(kills >= MIN_KILLS) || !(sample.seconds > 0)) continue;
     const here = limitPerMin(table, monster, sample.map), best = limitPerMin(table, monster);
     const perMin = kills * 60 / sample.seconds;
-    rows.push({ monster, kills: Math.round(kills * 10) / 10, metricKills: sample.metricKills && monster in sample.metricKills ? sample.metricKills[monster]! : null,
+    rows.push({ monster, kills: Math.round(kills * 10) / 10, creditKills: sample.creditKills && monster in sample.creditKills ? Math.round(sample.creditKills[monster]! * 10) / 10 : null,
       perMin: Math.round(perMin * 10) / 10, map: sample.map, spawns: here ? here.spawns : null, respawn: table[monster]?.respawn ?? null,
       limitPerMin: here ? Math.round(here.perMin * 10) / 10 : null, bestMapLimit: best ? Math.round(best.perMin * 10) / 10 : null,
       pct: here ? Math.round(100 * perMin / here.perMin) : null });
