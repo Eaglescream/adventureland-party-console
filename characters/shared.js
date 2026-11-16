@@ -17729,7 +17729,7 @@
   // Entscheidungs-Mitschnitt: welche Regel (Modus + aufrufende Funktion) bewegt diesen Charakter wie oft und wie weit, in welchem Abstand zum Priest.
   // Reine Beobachtung, aendert nichts am Verhalten. Fenster 15 min, danach Neustart der Zaehler.
   var combatMoveLog = { since: 0, stats: {}, recent: [] };
-  function recordCombatMove(destination, mode, caller) {
+  function recordCombatMove(destination, mode, caller, refId) {
     try {
       var now = Date.now();
       if (!combatMoveLog.since || now - combatMoveLog.since > 900000) combatMoveLog = { since: now, stats: {}, recent: [] };
@@ -17742,7 +17742,7 @@
       if (!entry) { if (Object.keys(combatMoveLog.stats).length >= 40) return; entry = combatMoveLog.stats[key] = { n: 0, dist: 0, gapSum: 0, gapN: 0 }; }
       entry.n++; entry.dist += step;
       if (gap != null) { entry.gapSum += gap; entry.gapN++; }
-      combatMoveLog.recent.push({ at: now, k: key, x: Math.round(character.x), y: Math.round(character.y),
+      combatMoveLog.recent.push({ at: now, k: key, ref: refId == null ? null : String(refId).slice(-6), x: Math.round(character.x), y: Math.round(character.y),
         tx: destination ? Math.round(destination.x) : null, ty: destination ? Math.round(destination.y) : null,
         gap: gap == null ? null : Math.round(gap), hp: Math.round(100 * (Number(character.hp) || 0) / Math.max(1, Number(character.max_hp) || 1)) });
       if (combatMoveLog.recent.length > 24) combatMoveLog.recent.shift();
@@ -17765,7 +17765,7 @@
     if (old && character.moving && Math.hypot(old.x - destination.x, old.y - destination.y) < 2 &&
         Math.hypot(character.x - old.x, character.y - old.y) > Math.max(4, character.speed * 0.25)) return true;
     kiteState.destination = destination; kiteState.lastMoveAt = now; kiteState.mode = mode;
-    try { var callerMatch = /at (?:async )?([\w$.]+)/.exec(String(new Error().stack || "").split("\n")[2] || ""); recordCombatMove(destination, mode, callerMatch ? callerMatch[1] : "?"); } catch (_) { /* Beobachtung */ }
+    try { var callerMatch = /at (?:async )?([\w$.]+)/.exec(String(new Error().stack || "").split("\n")[2] || ""); recordCombatMove(destination, mode, callerMatch ? callerMatch[1] : "?", target && target.id); } catch (_) { /* Beobachtung */ }
     root.partyCombatPosition = { at: now, target: target.id, distance: combatDistance(target),
       desiredRange: desiredCombatRange(), mode: mode, movementOwner: "combat", intent:"approach", destination:destination, issuedAt:now };
     try { Promise.resolve(move(destination.x, destination.y)).catch(function (error) {
@@ -17919,10 +17919,13 @@
       var huntLead = !!(reference && typeof huntCombatTarget !== "undefined" && huntCombatTarget && reference.mtype === huntCombatTarget);
       var eventLead = !!(reference && joinedEvent && !eventTraveling && typeof eventGroupLogic === "function" && eventGroupLogic(joinedEvent) && eventTargetTypes.indexOf(reference.mtype) >= 0);
       huntLead = huntLead || eventLead;
-      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) return false;
-      if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; return false; }
-      if (now - anchorState.dangerAt < TANK_CALM_MS) return false;
-      if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) return false;
+      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) {
+        if (character.ctype === "priest" && reference) recordCombatMove(null, "anchor-skip", !(partyLocation || huntLead) ? "no area and no hunt/event target" : farmingMode === "scatter" ? "scatter" : joinedEvent && !eventLead ? "event with own logic" : eventTraveling ? "event travelling" : "other");
+        return false;
+      }
+      if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; recordCombatMove(null, "anchor-skip", "threat not low"); return false; }
+      if (now - anchorState.dangerAt < TANK_CALM_MS) { recordCombatMove(null, "anchor-skip", "calm window"); return false; }
+      if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) { recordCombatMove(null, "anchor-skip", "outside farm area"); return false; }
       var wanted = {}, ids = eventLead ? eventTargetTypes.slice() : huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
       ids.forEach(function (id) { wanted[id] = true; });
       var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
@@ -17936,7 +17939,7 @@
       anchorState.x = next.x; anchorState.y = next.y; anchorState.at = next.at;
       var gap = Math.hypot(character.x - next.x, character.y - next.y);
       if (gap > ANCHOR_RADIUS) {
-        if (typeof can_move_to === "function" && !can_move_to(next.x, next.y)) return false;
+        if (typeof can_move_to === "function" && !can_move_to(next.x, next.y)) { recordCombatMove(null, "anchor-skip", "anchor point unreachable"); return false; }
         sendCombatMove(reference, { x: next.x, y: next.y }, "anchor-move");
         if (root.partyCombatPosition) { root.partyCombatPosition.anchor = { x: next.x, y: next.y, gap: gap, mobs: points.length }; root.partyCombatPosition.reason = "moving to the group anchor"; }
         return true;
