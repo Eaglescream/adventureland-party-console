@@ -16,6 +16,7 @@ import { createGearService } from '../eagle/gear-service.ts';
 import { createCryptService } from '../eagle/crypt-service.ts';
 import { createStuckService } from '../eagle/stuck-service.ts';
 import { createEfficiencyService } from '../eagle/efficiency-service.ts';
+import { createCaveAuto } from '../eagle/cave-auto-service.ts';
 import { configureDashboardGateway } from '../dashboard/gateway-access.ts';
 import { createLocalSteam } from '../steam/service.ts';
 import { loadManagedConsole } from '../console-build/bootstrap.ts';
@@ -99,8 +100,9 @@ const gear = createGearService(root, data, Number(process.env.AL_PORT || 3010));
 const crypt = createCryptService(root, data, Number(process.env.AL_PORT || 3010));
 const stuck = createStuckService(root, data, Number(process.env.AL_PORT || 3010));
 const efficiency = createEfficiencyService(root, data, Number(process.env.AL_PORT || 3010));
+const caveAuto = createCaveAuto(root, data, Number(process.env.AL_PORT || 3010));
 const server = gateway({
-  eagle: async (req, res, pathname) => (await xp.handle(req, res, pathname)) || (await crypt.handle(req, res, pathname)) || (await stuck.handle(req, res, pathname)) || (await efficiency.handle(req, res, pathname)) || gear.handle(req, res, pathname),
+  eagle: async (req, res, pathname) => (await xp.handle(req, res, pathname)) || (await crypt.handle(req, res, pathname)) || (await stuck.handle(req, res, pathname)) || (await efficiency.handle(req, res, pathname)) || (await caveAuto.handle(req, res, pathname)) || gear.handle(req, res, pathname),
   builds: managed?.routes,
   code:managed?.code,
   debug: await new DebugInstances(root, path.join(data, 'debug')).load(),
@@ -120,6 +122,7 @@ xp.boot();
 crypt.boot();
 stuck.boot();
 efficiency.boot();
+caveAuto.boot();
 await tls.start();
 void startGame().catch(error => {
   if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Game startup failed:', error.message);
@@ -129,6 +132,7 @@ function shutdown() {
   crypt.stop();
   stuck.stop();
   efficiency.stop();
+  caveAuto.stop();
   steam.stop();
   tls.stop();
   server.close();
