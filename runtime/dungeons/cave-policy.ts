@@ -4,7 +4,7 @@ import { CAVE_OPTION_EFFECTS } from "./cave-options.ts";
 import type { CaveChoice } from "./contracts.ts";
 
 /** Reihenfolge der Wirkungsarten; frueher = lieber. */
-export const SAFE_EFFECTS = ["leave", "time", "cover", "neither", "dice", "watch"] as const;
+export const SAFE_EFFECTS = ["leave", "time", "cover", "neither", "dice", "watch", "gift", "lamp", "tool", "inspect", "story"] as const;
 const LEAVE_LABEL = /leave it|keep going|move on|we don.?t need|we do not need|another day|keep (our|the) gold|thanks|sorry|visit .* later|enough/i;
 export interface Budget { gold: number; amber: number }
 export interface Pick { option: string; effect: string; reason: string; cost: number; amber: number }

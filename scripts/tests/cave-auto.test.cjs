@@ -46,3 +46,10 @@ test('Zeit abgelaufen (held, alle draussen): release, damit die Gruppe zur norma
  const p=decide(view({phase:'held',progress:undefined},out),m,5000);assert.equal(p.kind,'release');assert.equal(p.body.action,'release');
 });
 test('Optionstabelle deckt alle Begegnungen',()=>{assert.equal(E.e35_2,'venture');assert.equal(E.e31_1,'leave');assert.equal(E.e26_4,'time');});
+
+test('Echte Zweier-Auswahlen aus dem Lauf: harmlose Werkzeug/Lampe/Ansehen-Option, Kampf und Risiko nie',()=>{
+ assert.equal(chooseOption({options:[opt('e38_1','lamp'),opt('e38_2','decoy')]},{gold:0,amber:0}).option,'e38_1');
+ assert.equal(chooseOption({options:[opt('e31_0','Open'),opt('e31_2','story')]},{gold:0,amber:0}).option,'e31_0');
+ assert.equal(chooseOption({options:[opt('e10_0','wolves'),opt('e10_3','purse')]},{gold:0,amber:0}),null);
+ assert.equal(chooseOption({options:[opt('save','s'),opt('finish','f')]},{gold:0,amber:0}),null);
+});
