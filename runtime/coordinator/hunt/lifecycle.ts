@@ -61,7 +61,9 @@ export function createHuntLifecycle(state: HuntLifecycleState, ports: HuntLifecy
     // gemeinsamen Spot, der alle gewaehlten Monster abdeckt (Dracul und Bat). Dann gilt der gemeinsame Spot.
     const need = focus.filter((id) => id !== "all");
     const covers = (spot?: { monsterIds?: string[] } | null) => !!spot?.monsterIds && need.every((id) => spot.monsterIds!.includes(id));
-    if (monsters?.length && need.length > 1 && !covers(hunt.returnLocation as { monsterIds?: string[] } | null) && covers(focusSpot as { monsterIds?: string[] } | undefined)) return focusSpot;
+    // Der gemeinsame Spot steht in farmAreaState.preferredLocation; focusSpot waehlt dagegen nur nach Abstand je Einzelmonster.
+    const shared = (state.farmAreaState as { preferredLocation?: unknown } | undefined)?.preferredLocation as (ReturnLocation & { monsterIds?: string[] }) | undefined;
+    if (monsters?.length && need.length > 1 && !covers(hunt.returnLocation as { monsterIds?: string[] } | null) && covers(shared)) return shared;
     return (
       (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) || focusSpot
     );
