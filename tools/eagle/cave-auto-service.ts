@@ -87,7 +87,7 @@ export function createCaveAuto(_root: string, data: string, port = 3010) {
     if (cave && cave.floor !== lastFloor) { log("floor", { floor: cave.floor }, view); lastFloor = cave.floor; }
     if (choice && choice.id !== lastChoiceId) {
       lastChoiceId = choice.id;
-      log("choice", { id: choice.id, title: choice.title, options: choice.options.map((o: AnyObj) => ({ id: o.id, label: o.label, effect: effectOf(o), cost: o.cost, amber: o.amber, unavailable: o.unavailable })) }, view);
+      log("choice", { id: choice.id, title: choice.title, options: choice.options.map((o: AnyObj) => ({ id: o.id, label: o.label, effect: effectOf(o as any), cost: o.cost, amber: o.amber, unavailable: o.unavailable })) }, view);
     }
     if (choice?.resolved && lastResolved !== choice.id) { lastResolved = choice.id; log("resolved", { id: choice.id, title: choice.title, votes: choice.votes, result: choice.resultLabel, summary: choice.summary }, view); }
     for (const m of view.members || []) {
