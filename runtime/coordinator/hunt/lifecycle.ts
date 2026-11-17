@@ -57,6 +57,11 @@ export function createHuntLifecycle(state: HuntLifecycleState, ports: HuntLifecy
     // Ist ein Monster-Fokus gesetzt, faellt die Gruppe auf dessen Spot zurueck statt dort zu warten.
     if (!monsters?.length && focus.some((id) => id !== "all") && focusSpot) return focusSpot;
     const compatible = !monsters?.length || monsters.some((id) => focus.includes(id));
+    // Ein Rueckkehrort, der nur einen Teil der gewaehlten Monster traegt (etwa Dracul allein), ist kein Ersatz fuer den
+    // gemeinsamen Spot, der alle gewaehlten Monster abdeckt (Dracul und Bat). Dann gilt der gemeinsame Spot.
+    const need = focus.filter((id) => id !== "all");
+    const covers = (spot?: { monsterIds?: string[] } | null) => !!spot?.monsterIds && need.every((id) => spot.monsterIds!.includes(id));
+    if (monsters?.length && need.length > 1 && !covers(hunt.returnLocation as { monsterIds?: string[] } | null) && covers(focusSpot as { monsterIds?: string[] } | undefined)) return focusSpot;
     return (
       (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) || focusSpot
     );
