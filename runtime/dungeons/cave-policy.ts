@@ -1,13 +1,21 @@
-// Antwortregel fuer die Cave of Many Dreams: vorsichtig. Leave/Weitergehen zuerst; gibt es keins, die harmloseste Option (Zeit statt Kampf oder Gold).
-// Optionen mit Kosten nur, wenn keine kostenlose passt und das Budget reicht. Kaempfe (bad_*, wolves, both, save, finish ...) werden nie gewaehlt.
+// Antwortregel fuer die Cave of Many Dreams: die beste verfuegbare Antwort nach Wert. Escort vor Kampf vor Geschenken vor Weitergehen.
+// Gold statt Amber, Kosten nur im Budget. Aussortiert werden nur Antworten, die ausdruecklich schlecht sind (bad_double, finish).
+// Das Spiel zeigt pro Begegnung nur zwei von sechs Antworten; gewaehlt wird die bessere davon.
 import { CAVE_OPTION_EFFECTS } from "./cave-options.ts";
 import type { CaveChoice } from "./contracts.ts";
 
-/** Reihenfolge der Wirkungsarten; frueher = lieber. */
-export const SAFE_EFFECTS = ["leave", "time", "cover", "neither", "dice", "watch", "gift", "lamp", "tool", "inspect", "story"] as const;
+export const EFFECT_SCORE: Record<string, number> = {
+  escort: 100, save: 90, both: 85, hunt_double: 72, hunt: 70, hunt_quick: 70, hunt_helper: 65, gift: 65, wolves: 60, inspect: 60,
+  guide: 55, hunt_late: 55, cover: 55, neither: 55, tool: 52, lamp: 50, use_tool: 50, testimony: 50, hire: 50,
+  left: 45, right: 45, pay: 45, practice: 45, reveal: 45, appraise: 45, time: 40, careful: 40, decoy: 40, plant: 40, moths: 40,
+  venture: 35, exchange: 30, lure: 30, watch: 30, leave: 25, recipes: 20, peace: 20, free_die: 20, bad_fight: 20, story: 15,
+  dice: 15, dice6: 10, dice_room: 10, die: 10, favor: 10,
+};
+const NEVER = new Set(["bad_double"]);
+const NEVER_IDS = new Set(["finish"]); // Rettung: Schuetzling und Wolfsrudel gleichzeitig angreifen
 const LEAVE_LABEL = /leave it|keep going|move on|we don.?t need|we do not need|another day|keep (our|the) gold|thanks|sorry|visit .* later|enough/i;
 export interface Budget { gold: number; amber: number }
-export interface Pick { option: string; effect: string; reason: string; cost: number; amber: number }
+export interface Pick { option: string; effect: string; reason: string; cost: number; amber: number; score: number }
 
 export function effectOf(option: CaveChoice["options"][number]): string | null {
   const known = CAVE_OPTION_EFFECTS[option.id];
@@ -15,14 +23,22 @@ export function effectOf(option: CaveChoice["options"][number]): string | null {
   return LEAVE_LABEL.test(option.label || "") ? "leave" : null;
 }
 export function chooseOption(choice: CaveChoice, budget: Budget): Pick | null {
-  const usable = choice.options.filter((o) => !o.unavailable);
-  const info = usable.map((o) => ({ o, effect: effectOf(o), cost: Number(o.cost) || 0, amber: Number(o.amber) || 0 }));
-  for (const wanted of SAFE_EFFECTS) {
-    const hits = info.filter((x) => x.effect === wanted);
-    const free = hits.find((x) => !x.cost && !x.amber);
-    if (free) return { option: free.o.id, effect: wanted, reason: wanted === "leave" ? "weitergehen" : `harmloseste Option (${wanted})`, cost: 0, amber: 0 };
-    const paid = hits.filter((x) => x.cost <= budget.gold && x.amber <= budget.amber).sort((a, b) => (a.cost + a.amber * 1000) - (b.cost + b.amber * 1000))[0];
-    if (paid) return { option: paid.o.id, effect: wanted, reason: `harmloseste Option (${wanted}, kostet ${paid.cost} Gold/${paid.amber} Amber)`, cost: paid.cost, amber: paid.amber };
+  let best: Pick | null = null;
+  for (const o of choice.options) {
+    if (o.unavailable) continue;
+    const effect = effectOf(o), cost = Number(o.cost) || 0, amber = Number(o.amber) || 0;
+    if (!effect || NEVER.has(effect) || NEVER_IDS.has(o.id) || cost > budget.gold || amber > budget.amber) continue;
+    let score = EFFECT_SCORE[effect] ?? 0;
+    if (amber > 0) score -= 20; // immer Gold statt Amber
+    if (score <= 0) continue;
+    if (!best || score > best.score)
+      best = { option: o.id, effect, score, cost, amber, reason: `beste Antwort (${effect}${cost ? `, ${cost} Gold` : ""}${amber ? `, ${amber} Amber` : ""})` };
   }
-  return null;
+  return best;
+}
+/** Shop-Gegenstaende: gekauft wird, was teuer (selten/gut) ist und ins Budget passt. */
+export const CHEAP_SHOP_ITEMS = new Set(["scroll1", "gem1", "cave_reedscythe"]);
+export const SHOP_MIN_PRICE = 6000;
+export function worthBuying(shop: { name?: string; price: number; sold: boolean }, gold: number): boolean {
+  return !shop.sold && shop.price <= gold && shop.price >= SHOP_MIN_PRICE && !CHEAP_SHOP_ITEMS.has(String(shop.name || ""));
 }

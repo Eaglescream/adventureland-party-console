@@ -1,7 +1,7 @@
 // Cave of Many Dreams automatisch: solange "Auto-Travel" laeuft, werden Begegnungen vorsichtig beantwortet, Gefallene wiederbelebt, der Auto-Travel nach
 // einer Begegnung wieder gestartet und die Gruppe nach Ablauf der Zeit zur normalen Aufgabe zurueckgegeben. Alles ueber dieselbe API wie das Dashboard
 // (POST /party-api/daily-dungeons). Jedes Ereignis geht nach data/cave-runs.jsonl; Stand und Schalter unter /eagle/cave-auto.
-import { chooseOption, effectOf } from "../../runtime/dungeons/cave-policy.ts";
+import { chooseOption, effectOf, worthBuying } from "../../runtime/dungeons/cave-policy.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -9,9 +9,9 @@ import path from "node:path";
 type AnyObj = Record<string, any>;
 export const POLL_MS = 2000, MAX_LOG_BYTES = 6_000_000;
 
-export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "none"; body?: AnyObj; note?: string }
-export interface Memory { intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
-export const newMemory = (): Memory => ({ intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
+export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "waypoint" | "buy" | "none"; body?: AnyObj; note?: string }
+export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number }; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
+export const newMemory = (): Memory => ({ bought: {}, lastWaypoint: 0, intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
 
 const firstCave = (view: AnyObj) => (view.members || []).map((m: AnyObj) => m.observation?.cave).find(Boolean) as AnyObj | undefined;
 const allFresh = (view: AnyObj) => (view.members || []).length > 0 && (view.members || []).every((m: AnyObj) => m.fresh);
@@ -23,8 +23,9 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   const members: AnyObj[] = view.members || [];
   const paused = members.some((m) => m.observation?.cave?.paused);
   const enabled = !!d.progress?.enabled;
+  if (d.phase === "active" && d.run && memory.run !== d.run) { memory.run = d.run; memory.intent = true; memory.escort = undefined; memory.bought = {}; } // Beim Betreten gilt Auto-Travel als gewuenscht
   if (enabled) memory.intent = true;
-  else if (memory.lastProgress === true && !paused && d.phase === "active" && members.every((m) => m.observation?.alive !== false)) memory.intent = false; // Nutzer hat Auto-Travel ausgeschaltet oder manuell gesteuert
+  else if (memory.lastProgress === true && !paused && d.phase === "active" && !memory.escort && members.every((m) => m.observation?.alive !== false)) memory.intent = false; // Nutzer hat Auto-Travel ausgeschaltet oder manuell gesteuert
   memory.lastProgress = enabled;
   if (!memory.intent || !allFresh(view)) return { kind: "none" };
 
@@ -45,6 +46,7 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
     const pick = chooseOption(choice as any, { gold: Number(cave.gold) || 0, amber: Number(cave.amber) || 0 });
     if (!pick) return { kind: "none", note: `keine sichere Option bei "${choice.title}" - bitte selbst entscheiden` };
     memory.votes[choice.id] = { at: now, n: seen.n + 1 };
+    if (pick.effect === "escort") memory.escort = { run: String(d.run), floor: Number(cave.floor), since: now };
     return { kind: "vote", note: `${choice.title}: ${pick.option} (${pick.reason})`, body: { action: "vote", run: d.run, choice: choice.id, option: pick.option,
       confirmed: pick.cost > 0 || pick.amber > 0 ? true : undefined, cost: pick.cost, amber: pick.amber, operationId: `auto:vote:${d.run}:${choice.id}:${seen.n + 1}` } };
   }
@@ -56,6 +58,27 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
     return { kind: "revive", note: `${fallen.name} wiederbeleben`, body: { action: "revival", run: d.run, operationId: `auto:revive:${d.run}:${fallen.name}:${seen.n + 1}` } };
   }
   const allAlive = members.every((m) => m.observation?.alive);
+  // Shop: nach geloester Begegnung den teuren Gegenstand kaufen, solange ein Mitglied beim Haendler steht.
+  if (choice?.resolved && choice.shop && allAlive && !memory.bought[choice.id]) {
+    const near = members.find((m) => m.observation?.cave?.choice?.id === choice.id && m.observation?.cave?.choice?.shop?.nearby);
+    if (near && worthBuying(choice.shop, Number(cave.gold) || 0)) {
+      memory.bought[choice.id] = now;
+      return { kind: "buy", note: `Shop: ${choice.shop.name} fuer ${choice.shop.price} Gold kaufen`, body: { action: "buy", run: d.run, choice: choice.id, cost: choice.shop.price, confirmed: true, operationId: `auto:buy:${d.run}:${choice.id}` } };
+    }
+  }
+  // Escort: der Schuetzling gilt erst als abgeliefert, wenn er an den Treppen (nach unten) ankommt. Dorthin per Wegpunkt laufen.
+  const esc = memory.escort;
+  if (esc && (esc.run !== d.run || esc.floor !== Number(cave.floor) || now - esc.since > 8 * 60_000)) memory.escort = undefined;
+  else if (esc) {
+    const down = (cave.points || []).find((p: AnyObj) => p.down && !p.exit);
+    if (!down || !down.locked) { memory.escort = undefined; }
+    else if (!paused && allAlive && !d.travel && now - memory.lastWaypoint > 10_000) {
+      if (esc.sentAt && now - esc.sentAt > 30_000) { memory.escort = undefined; return { kind: "none", note: "Escort nicht abgeschlossen - bitte selbst pruefen" }; }
+      memory.lastWaypoint = now; esc.sentAt ||= now;
+      return { kind: "waypoint", note: "Escort: zu den Treppen nach unten laufen", body: { action: "waypoint", run: d.run, map: down.map, x: down.x, y: down.y, operationId: `auto:escort:${d.run}:${now}` } };
+    }
+    if (memory.escort) return { kind: "none" };
+  }
   if (!paused && !enabled && !d.travel && allAlive && now - memory.lastResume > 8000 && !Object.keys(d.commands || {}).some((n) => ["vote", "revival", "buy", "talk"].includes(d.commands[n]?.action) && !(members.find((m) => m.name === n)?.observation?.action?.id === d.commands[n]?.id && members.find((m) => m.name === n)?.observation?.action?.status === "complete") && !(d.commands[n]?.action === "vote" && members.find((m) => m.name === n)?.observation?.cave?.choice?.resolved)))
     { memory.lastResume = now; return { kind: "resume", note: "Auto-Travel nach Begegnung/Wiederbelebung wieder starten", body: { action: "progress", enabled: true, operationId: `auto:resume:${d.run}:${now}` } }; }
   return { kind: "none" };
