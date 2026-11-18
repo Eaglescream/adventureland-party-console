@@ -17918,18 +17918,21 @@
       // damit Mage (Energize 320) und Rogue (Heilreichweite) bei ihm bleiben. Gefahrenpruefung (threatIsLow) bleibt unveraendert.
       var huntLead = !!(reference && typeof huntCombatTarget !== "undefined" && huntCombatTarget && reference.mtype === huntCombatTarget);
       var eventLead = !!(reference && joinedEvent && !eventTraveling && typeof eventGroupLogic === "function" && eventGroupLogic(joinedEvent) && eventTargetTypes.indexOf(reference.mtype) >= 0);
-      huntLead = huntLead || eventLead;
-      if (character.ctype !== "priest" || character.cave || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) {
+      // Cave of Many Dreams: Der Priest sammelt die Gegner einer Begegnung am Schwerpunkt wie im Hunt; Rogue und Mage folgen ueber die Formation.
+      // Nur mit gueltigem Cave-Ziel (nicht waehrend einer offenen Begegnung); die Gefahrenpruefung unten bleibt unveraendert.
+      var caveLead = !!(character.cave && !character.cave.paused && reference && typeof dungeonTargetAllowed === "function" && dungeonTargetAllowed(reference));
+      huntLead = huntLead || eventLead || caveLead;
+      if (character.ctype !== "priest" || (character.cave && !caveLead) || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) {
         if (character.ctype === "priest" && reference) recordCombatMove(null, "anchor-skip", !(partyLocation || huntLead) ? "no area and no hunt/event target" : farmingMode === "scatter" ? "scatter" : joinedEvent && !eventLead ? "event with own logic" : eventTraveling ? "event travelling" : "other");
         return false;
       }
       if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; recordCombatMove(null, "anchor-skip", "threat not low"); return false; }
       if (now - anchorState.dangerAt < TANK_CALM_MS) { recordCombatMove(null, "anchor-skip", "calm window"); return false; }
       if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) { recordCombatMove(null, "anchor-skip", "outside farm area"); return false; }
-      var wanted = {}, ids = eventLead ? eventTargetTypes.slice() : huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
+      var wanted = {}, ids = caveLead ? [] : eventLead ? eventTargetTypes.slice() : huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
       ids.forEach(function (id) { wanted[id] = true; });
       var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
-        return e && e.type === "monster" && e.visible && !e.dead && wanted[e.mtype] && (!e.map || e.map === character.map) &&
+        return e && e.type === "monster" && e.visible && !e.dead && (caveLead ? dungeonTargetAllowed(e) : wanted[e.mtype]) && (!e.map || e.map === character.map) &&
           Math.hypot(e.x - character.x, e.y - character.y) <= ANCHOR_REACH && (huntLead || (inFarmArea(e, partyLocation, 0) && !roamingRareTarget(e, partyLocation)));
       }).map(function (e) { return { x: e.x, y: e.y }; });
       var box = null;

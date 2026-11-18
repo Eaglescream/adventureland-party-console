@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {namedFunction}=require('./helpers/named-function.cjs');
 const source=fs.readFileSync('characters/shared.js','utf8');
 const FN=['eventGroupLogic','leashEventTargets','kiteDamageMultiplier','kiteThreat','threatIsLow','anchorPoint','tankAnchorMove'];
-function ctx({joined=null,eventTypes=[],huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
+function ctx({dt,joined=null,eventTypes=[],huntTarget,hp=5000,mobs=[],location,character={},cave=false,rare=false,reachable=true,now=100000,dangerAt=0}={}){
  const entities={};mobs.forEach((m,i)=>{entities['m'+i]={type:'monster',visible:true,dead:false,mtype:'bat',x:1200,y:0,...m};});
  const calls={moves:[],holds:0};
  const c=vm.createContext({
@@ -12,6 +12,7 @@ function ctx({joined=null,eventTypes=[],huntTarget,hp=5000,mobs=[],location,char
   parent:{entities},partyLocation:location===undefined?{map:'cave',x:1244,y:-22,monsterIds:['bat']}:location,
   huntCombatTarget:huntTarget,eventTargetTypes:eventTypes,farmingMode:'default',joinedEvent:joined,eventTraveling:false,monsterFocus:['bat'],kiteState:{targetId:'x'},
   root:{partyFarmingZones:{bounds:()=>[1068,-123,1420,78]},partyCombatPosition:{}},
+  dungeonTargetAllowed:dt,
   roamingRareTarget:()=>rare,inFarmArea:()=>true,can_move_to:()=>reachable,
   sendCombatMove:(t,d,m)=>{calls.moves.push({d,m});c.root.partyCombatPosition={mode:m};return true;},
   holdFormation:()=>{calls.holds++;c.root.partyCombatPosition={mode:'formation-hold'};return true;},
@@ -112,4 +113,18 @@ test('Event-Leine: nur Ziele in 250 um den Priest; ist keins in Reichweite, blei
  assert.deepEqual(c.leashEventTargets(ts,{x:0,y:0},250).map(t=>t.id),['a','c']);
  assert.deepEqual(c.leashEventTargets(ts,{x:5000,y:0},250).map(t=>t.id),['a','b','c']);
  assert.deepEqual(c.leashEventTargets(ts,null,250).map(t=>t.id),['a','b','c']);
+});
+
+test('Cave of Many Dreams: Priest sammelt die Cave-Gegner am Schwerpunkt; nicht bei offener Begegnung, nicht ohne Cave-Ziel',()=>{
+ const allow=(e)=>!!e&&e.type==='monster'&&e.cave&&e.cave.side==='enemy';
+ const enemy=(x,y)=>({mtype:'bat',x,y,target:'Heal',cave:{side:'enemy'}});
+ const mobs=[enemy(1200,-250),enemy(1300,-250)],cref={id:'r',type:'monster',mtype:'bat',x:1200,y:-250,cave:{side:'enemy'}};
+ const c=ctx({mobs,dt:allow,cave:{paused:false},location:null});
+ assert.equal(c.tankAnchorMove(cref),true);assert.equal(c.calls.moves.length,1);assert.equal(c.calls.moves[0].m,'anchor-move');
+ assert.ok(Math.abs(c.calls.moves[0].d.x-1250)<1);
+ assert.equal(ctx({mobs,dt:allow,cave:{paused:true},location:null}).tankAnchorMove(cref),false);
+ assert.equal(ctx({mobs,dt:()=>false,cave:{paused:false},location:null}).tankAnchorMove(cref),false);
+ const ally=[{...enemy(1200,-250),cave:{side:'ally'}},enemy(1400,-250)];
+ const a=ctx({mobs:ally,dt:allow,cave:{paused:false},location:null});a.tankAnchorMove(cref);
+ assert.ok(Math.abs(a.calls.moves[0].d.x-1400)<1,'Verbuendete zaehlen nicht in den Schwerpunkt');
 });
