@@ -92,6 +92,34 @@ export function createDungeons(party: DungeonParty, ports: Ports) {
     ports.cancel(names);
     issue(names, "gather", id, { target: { ...keeper, id: "dorr", label: "Dorr" } });
   }
+  // Ein Klick auf "Enter"/"Resume" gilt als Auftrag: Warten Kaempfer auf Kampf, Beute oder den Haendler, wird er eingereiht und
+  // automatisch wiederholt, bis die Gruppe bereit ist (hoechstens QUEUE_MS). Alle anderen Fehler bleiben sofort sichtbar.
+  const QUEUE_MS = 15 * 60_000;
+  const WAITING = /Wait for the active merchant|wait until combat and loot finish|assemble the selected party out of combat|daily eligibility needs refreshing/;
+  function enterQueued(id: string) {
+    const d = state();
+    try { begin(id); delete d.queued; }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!WAITING.test(message)) throw error;
+      d.queued = { id, at: d.queued?.id === id ? d.queued.at : ports.now(), message };
+      d.error = "Queued: " + message;
+    }
+  }
+  function tryQueued() {
+    const d = party.dailyDungeons, q = d?.queued;
+    if (!d || !q) return;
+    if (d.phase !== "idle" && d.phase !== "held") { delete d.queued; return; }
+    if (ports.now() - q.at > QUEUE_MS) { delete d.queued; d.error = "Queue expired after 15 minutes: " + q.message; ports.persist(); return; }
+    try { enterQueued(q.id); }
+    catch (error) {
+      // Kurz veraltete Meldungen eines Charakters gehoeren zum Warten; jeder andere Fehler beendet die Einreihung sichtbar.
+      const message = error instanceof Error ? error.message : String(error);
+      if (/fresh/.test(message)) { q.message = message; d.error = "Queued: " + message; return; }
+      delete d.queued; d.error = message; ports.persist(); return;
+    }
+    if (!d.queued) ports.persist();
+  }
   function validateLaunch(names: string[]) {
     ports.canStart?.(names);
     if (!names.every((n) => observation(n)?.visit?.resume)) validateParty({ participants: names });
@@ -119,6 +147,7 @@ export function createDungeons(party: DungeonParty, ports: Ports) {
   }
   function reconcile() {
     adopt();
+    tryQueued();
     const d = party.dailyDungeons;
     if (!d || d.phase === "idle" || !d.participants.length) return;
     observeActions(d);
@@ -293,8 +322,9 @@ export function createDungeons(party: DungeonParty, ports: Ports) {
         if (d.phase !== "active" || typeof body.enabled !== "boolean") throw Error("Active dungeon and enabled flag required");
         progress.set(body.enabled);
       },
-      enter: () => begin(id),
-      resume: () => begin(id),
+      enter: () => enterQueued(id),
+      resume: () => enterQueued(id),
+      unqueue: () => { delete state().queued; state().error = undefined; },
       exit: () => exit(id),
       release,
       retry: () => retry(id),

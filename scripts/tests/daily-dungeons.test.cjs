@@ -353,3 +353,30 @@ test('a vote the server already closed is a definite failure and never blocks la
   assert.deepEqual(calls, ['vote', 'move']);
   assert.equal(saved.entries.find(e => e.id === 'g1').status, 'complete');
 });
+
+test('Enter wird eingereiht, solange Kampf/Beute laufen, und startet von selbst, sobald alle bereit sind', () => {
+  const f = fixture();
+  f.party.statuses.P.dungeon.ready = false;
+  f.action({ action: 'enter' });
+  assert.equal(f.party.dailyDungeons.phase, 'idle');
+  assert.match(f.party.dailyDungeons.queued.message, /wait until combat and loot finish/);
+  f.advance(5000); for (const n of ['W','P','M']) f.party.statuses[n].seenAt = 105000;
+  f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.phase, 'idle');
+  f.party.statuses.P.dungeon.ready = true; f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.phase, 'gathering');
+  assert.equal(f.party.dailyDungeons.queued, undefined);
+});
+test('Eingereihter Start verfaellt nach 15 Minuten; andere Fehler werden nicht eingereiht', () => {
+  const f = fixture();
+  f.party.statuses.P.dungeon.ready = false;
+  f.action({ action: 'enter' });
+  f.advance(16 * 60000);
+  for (const n of ['W','P','M']) f.party.statuses[n].seenAt = Date.now() * 0 + 100000 + 16 * 60000;
+  f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.queued, undefined);
+  assert.match(f.party.dailyDungeons.error, /Queue expired/);
+  const g = fixture(); g.party.leader = null;
+  assert.throws(() => g.action({ action: 'enter' }), /Select a leader/);
+  assert.equal(g.party.dailyDungeons?.queued, undefined);
+});

@@ -117,6 +117,8 @@ export interface DungeonState {
   exitDispatched?: boolean;
   priestRecovery?: PriestRecoveryAssignment;
   recoveryDeaths?: Record<string, { dead: boolean; generation: number; attempted?: boolean }>;
+  /** Eingereihter Start: wird wiederholt, bis die Gruppe bereit ist. */
+  queued?: { id: string; at: number; message: string };
   manualRecovery?: boolean;
 }
 export interface DungeonParty {
