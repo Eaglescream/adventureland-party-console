@@ -90,7 +90,7 @@ export function createCaveAuto(_root: string, data: string, port = 3010) {
   try { if (existsSync(settingsFile)) enabled = JSON.parse(readFileSync(settingsFile, "utf8")).enabled !== false; } catch { /* Standard: an */ }
   const memory = newMemory(), origin = `http://127.0.0.1:${port}`;
   let busy = false, message = "Wartet auf einen Cave-Lauf"; const recent: AnyObj[] = [];
-  let lastChoiceId = "", lastResolved = "", lastFloor = -1, lastAlive: Record<string, boolean> = {}, lastPhase = "";
+  let lastChoiceId = "", lastResolved = "", lastFloor = -1, lastAlive: Record<string, boolean> = {}, lastPhase = "", lastTravel = "", travelAt = 0;
   function log(event: string, extra: AnyObj = {}, view?: AnyObj) {
     const cave = view ? firstCave(view) : undefined;
     const row = { t: new Date().toISOString(), event, run: view?.state?.run, floor: cave?.floor, remainingMs: cave?.remainingMs, gold: cave?.gold, amber: cave?.amber, ...extra };
@@ -107,6 +107,13 @@ export function createCaveAuto(_root: string, data: string, port = 3010) {
   function observe(view: AnyObj) {
     const d = view.state || {}, cave = firstCave(view), choice = cave?.choice as AnyObj | undefined;
     if (d.phase !== lastPhase) { log("phase", { phase: d.phase, participants: d.participants }, view); lastPhase = d.phase; }
+    // Wegzeiten: Dauer je Reisestufe (Gruppieren, Laufen) und je Ziel, damit sich zeigt, wo die Sekunden liegen.
+    const travelKey = d.travel ? `${d.travel.target?.id}|${d.travel.stage}` : "";
+    if (travelKey !== lastTravel) {
+      const now = Date.now();
+      if (lastTravel) log("travel-stage", { ended: lastTravel, ms: now - travelAt, next: travelKey || "arrived/idle" }, view);
+      lastTravel = travelKey; travelAt = now;
+    }
     if (cave && cave.floor !== lastFloor) { log("floor", { floor: cave.floor }, view); lastFloor = cave.floor; }
     if (choice && choice.id !== lastChoiceId) {
       lastChoiceId = choice.id;
