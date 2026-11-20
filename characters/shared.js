@@ -680,6 +680,7 @@
   var pontyUpdatedAt = Number(root.__merchantPontyUpdatedAt) || 0;
   var pontyError = null;
   var pontyRefreshBusy = false;
+  var pontyBackoffUntil = 0;
 
   function serverCooldownUntil(mode) {
     var value = parent.next_skill && parent.next_skill[mode];
@@ -1284,7 +1285,7 @@
   }
 
   async function refreshPontyListings() {
-    if (character.ctype !== "merchant" || pontyRefreshBusy || typeof get_secondhands !== "function") return;
+    if (character.ctype !== "merchant" || pontyRefreshBusy || Date.now() < pontyBackoffUntil || typeof get_secondhands !== "function") return;
     pontyRefreshBusy = true;
     try {
       var response = await get_secondhands(10000);
@@ -1305,6 +1306,8 @@
       root.__merchantPontyUpdatedAt = pontyUpdatedAt;
     } catch (error) {
       pontyError = String(error && (error.reason || error.message || error));
+      // Zu weit weg vom Secondhands-NPC: nicht alle 10 s erneut fragen (jede Antwort schrieb Konsolenfehler ins Log).
+      pontyBackoffUntil = Date.now() + 120000;
     } finally {
       pontyRefreshBusy = false;
     }
