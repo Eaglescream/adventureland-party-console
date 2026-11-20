@@ -39,3 +39,23 @@ export function createStuckTracker(options: Partial<StuckOptions> = {}) {
   }
   return { observe, acted, options: opt };
 }
+
+// Ganze Gruppe steht nach einem Event still: Event-Rueckweg/Hunt warten auf einen Konvoi, der schon gescheitert ist.
+export const GROUP_STALL_MS = 10 * 60_000;
+export interface GroupStallOptions { stallMs: number; cooldownMs: number; maxPerHour: number }
+export function createGroupStallTracker(options: Partial<GroupStallOptions> = {}) {
+  const opt = { stallMs: GROUP_STALL_MS, cooldownMs: 20 * 60_000, maxPerHour: 3, ...options };
+  let since = -1; let acts: number[] = [];
+  /** `waiting`: Event-Rueckweg offen oder Hunt `paused-event`. `members`: Kaempfer der Gruppe. Liefert true, wenn jetzt eingegriffen werden soll. */
+  function observe(waiting: boolean, members: Seen[], now: number): boolean {
+    const quiet = waiting && members.length > 0 && members.every((m) => m.fresh && !m.rip && !m.busy && !m.moving);
+    if (!quiet) { since = -1; return false; }
+    if (since < 0) since = now;
+    if (now - since < opt.stallMs || members.some((m) => now - m.lastAttackAt < opt.stallMs)) return false;
+    acts = acts.filter((at) => now - at < 3_600_000);
+    if (acts.length >= opt.maxPerHour || (acts.length && now - acts[acts.length - 1] < opt.cooldownMs)) return false;
+    return true;
+  }
+  function acted(now: number) { acts.push(now); since = now; }
+  return { observe, acted, options: opt };
+}

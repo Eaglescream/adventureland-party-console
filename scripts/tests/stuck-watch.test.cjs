@@ -51,3 +51,13 @@ test('Event-Rueckweg: Nachzuegler wird erst nach 10 min Stillstand nachgeholt, n
  let early=[];for(let now=0;now<=5*M;now+=20000)early.push(...t.observe(ms,'Heal',false,now,IDLE));assert.deepEqual(early,[]);
  let late=[];for(let now=5*M;now<=12*M;now+=20000)late.push(...t.observe(ms,'Heal',false,now,IDLE));assert.ok(late.includes('Rogue'));
 });
+test('Gruppenstillstand nach Event: erst nach 10 min Ruhe, nicht bei Bewegung/Kampf/Event, max 3 pro Stunde',()=>{
+ const {createGroupStallTracker}=require('../../runtime/party-health-stuck.ts');
+ const ms=()=>[seen('A'),seen('B')];
+ let t=createGroupStallTracker();let hit=[];for(let now=0;now<=12*M;now+=20000)hit.push(t.observe(true,ms(),now));assert.equal(hit[10*3-1],false,'vor 10 min nicht');assert.ok(hit.includes(true),'danach ja');
+ t=createGroupStallTracker();assert.ok(![...Array(40).keys()].some(i=>t.observe(false,ms(),i*20000)),'ohne Wartezustand nie');
+ t=createGroupStallTracker();assert.ok(![...Array(40).keys()].some(i=>t.observe(true,[seen('A',{moving:true}),seen('B')],i*20000)),'Bewegung');
+ t=createGroupStallTracker();assert.ok(![...Array(40).keys()].some(i=>t.observe(true,[seen('A',{busy:true}),seen('B')],i*20000)),'im Event');
+ t=createGroupStallTracker();assert.ok(![...Array(40).keys()].some(i=>t.observe(true,[seen('A',{lastAttackAt:i*20000}),seen('B')],i*20000)),'Kampf');
+ t=createGroupStallTracker({cooldownMs:1000});let n=0;for(let now=0;now<=55*M;now+=20000){if(t.observe(true,ms(),now)){n++;t.acted(now);}}assert.equal(n,3);
+});

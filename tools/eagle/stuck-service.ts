@@ -1,6 +1,6 @@
 // Haengende Kaempfer automatisch nachholen: wer laenger untaetig ist, nicht kaempft und weit vom Anfuehrer entfernt steht,
 // bekommt denselben Befehl wie der Knopf "Return to leader" (POST /party-api/command {type: "return-leader"}).
-import { createStuckTracker, EVENT_RETURN_IDLE_MS, type Seen } from "../../runtime/party-health-stuck.ts";
+import { createGroupStallTracker, createStuckTracker, EVENT_RETURN_IDLE_MS, type Seen } from "../../runtime/party-health-stuck.ts";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -33,6 +33,7 @@ export function createStuckService(_root: string, data: string, port = 3010) {
   let enabled = true;
   try { if (existsSync(file)) enabled = JSON.parse(readFileSync(file, "utf8")).enabled !== false; } catch { /* Standard: an */ }
   const tracker = createStuckTracker();
+  const groupStall = createGroupStallTracker();
   const events: StuckEvent[] = [];
   let busy = false, lastMessage = "";
   const origin = `http://127.0.0.1:${port}`;
@@ -51,6 +52,17 @@ export function createStuckService(_root: string, data: string, port = 3010) {
       let crypt = false;
       try { const c = await api("/eagle/crypt"); crypt = !!c.run && c.run.phase !== "idle"; } catch { /* Dienst optional */ }
       const stuck = tracker.observe(members, leader, !!paused || crypt, now, idleMs);
+      const waiting = state.farmingPolicy === "hunt" && !paused && !crypt && !!(state.eventReturn?.phase || state.monsterHunt?.stage === "paused-event");
+      if (groupStall.observe(waiting, members, now)) {
+        const detail = `Gruppe steht >10 min (Event-Rueckweg: ${state.eventReturn?.phase || "-"}, Hunt: ${state.monsterHunt?.stage}, Konvoi: ${state.activeConvoy?.phase || "-"})`;
+        groupStall.acted(now);
+        events.unshift({ at: now, name: "group", detail }); events.length = Math.min(events.length, 30);
+        await api("/party-api/town-party", {});
+        await new Promise((resolve) => setTimeout(resolve, 45_000));
+        await api("/party-api/farming-mode", { mode: "hunt" });
+        lastMessage = `Gruppe neu gestartet (${detail})`;
+        return;
+      }
       lastMessage = paused ? `Pausiert: ${paused}` : crypt ? "Pausiert: Crypt-Lauf" : "Ueberwacht";
       for (const name of stuck) {
         const me = members.find((m) => m.name === name)!, lead = members.find((m) => m.name === leader)!;
