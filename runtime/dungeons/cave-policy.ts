@@ -22,7 +22,22 @@ export function effectOf(option: CaveChoice["options"][number]): string | null {
   if (known) return known;
   return LEAVE_LABEL.test(option.label || "") ? "leave" : null;
 }
+/** Wiederbelebungs-Abfrage ("A Hand in the Dark"): `here` kostet 1 Amber, `landing` ist gratis, bringt aber an den Eingang zurueck
+ *  (langer Rueckweg; im Lauf vom 21.11. war der Lauf dadurch fast vorbei). Ohne Stimme gilt nach 60 s `landing`. */
+export const REVIVE_AMBER_RESERVE = 3;
+function chooseRevival(choice: CaveChoice, budget: Budget): Pick | null {
+  const ids = choice.options.map((o) => o.id).sort().join(",");
+  if (ids !== "here,landing") return null;
+  const here = choice.options.find((o) => o.id === "here"), landing = choice.options.find((o) => o.id === "landing");
+  const amber = Number(here?.amber) || 0;
+  if (here && !here.unavailable && amber <= 3 && budget.amber >= amber + REVIVE_AMBER_RESERVE)
+    return { option: "here", effect: "revive_here", score: 100, cost: Number(here.cost) || 0, amber, reason: `Wiederbelebung am Ort (${amber} Amber statt Rueckweg vom Eingang)` };
+  if (landing && !landing.unavailable) return { option: "landing", effect: "revive_door", score: 50, cost: 0, amber: 0, reason: "Wiederbelebung am Eingang (gratis, Amber knapp)" };
+  return null;
+}
 export function chooseOption(choice: CaveChoice, budget: Budget): Pick | null {
+  const revival = chooseRevival(choice, budget);
+  if (revival) return revival;
   let best: Pick | null = null;
   for (const o of choice.options) {
     if (o.unavailable) continue;

@@ -77,3 +77,11 @@ test('Zeit abgelaufen: release',()=>{
  assert.equal(decide(view({phase:'held',progress:undefined},out),m,5000).kind,'release');
 });
 test('Optionstabelle',()=>{assert.equal(E.e35_2,'venture');assert.equal(E.e45_0,'escort');});
+
+test('Wiederbelebungs-Abfrage (A Hand in the Dark): am Ort fuer 1 Amber, bei knappem Amber gratis am Eingang',()=>{
+ const {chooseOption}=require('../../runtime/dungeons/cave-policy.ts');
+ const ch={title:'A Hand in the Dark',options:[{id:'here',label:'Revive here - 1 Amber total',effect:null,cost:0,amber:1,unavailable:null},{id:'landing',label:'Revive at the doorway - free',effect:null,cost:0,amber:0,unavailable:null}]};
+ const a=chooseOption(ch,{gold:0,amber:27});assert.equal(a.option,'here');assert.equal(a.amber,1);
+ assert.equal(chooseOption(ch,{gold:0,amber:3}).option,'landing');
+ assert.equal(chooseOption(ch,{gold:0,amber:0}).option,'landing');
+});
