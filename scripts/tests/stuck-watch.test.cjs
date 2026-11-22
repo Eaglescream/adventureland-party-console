@@ -61,3 +61,14 @@ test('Gruppenstillstand nach Event: erst nach 10 min Ruhe, nicht bei Bewegung/Ka
  t=createGroupStallTracker();assert.ok(![...Array(40).keys()].some(i=>t.observe(true,[seen('A',{lastAttackAt:i*20000}),seen('B')],i*20000)),'Kampf');
  t=createGroupStallTracker({cooldownMs:1000});let n=0;for(let now=0;now<=55*M;now+=20000){if(t.observe(true,ms(),now)){n++;t.acted(now);}}assert.equal(n,3);
 });
+
+test('groupWaiting: Event-Rueckweg, paused-event und haengende Rueckkehr zu Daisy zaehlen; normale Hunt nicht',()=>{
+ const {groupWaiting}=require('../../tools/eagle/stuck-service.ts');
+ const h=(stage,message)=>({farmingPolicy:'hunt',monsterHunt:{stage,message}});
+ assert.equal(groupWaiting(h('returning','Daisy return held; request Retry return to resume: Return route held')),true);
+ assert.equal(groupWaiting(h('paused-event','Travel held')),true);
+ assert.equal(groupWaiting({farmingPolicy:'hunt',eventReturn:{phase:'evacuating'},monsterHunt:{stage:'farming'}}),true);
+ assert.equal(groupWaiting(h('returning','Returning to Daisy')),false);
+ assert.equal(groupWaiting(h('farming','Monster Hunt: bee')),false);
+ assert.equal(groupWaiting({farmingPolicy:'default',monsterHunt:{stage:'returning',message:'held'}}),false);
+});

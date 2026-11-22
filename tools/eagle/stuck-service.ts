@@ -28,6 +28,14 @@ export function seenFrom(state: AnyObj, now: number): { members: Seen[]; leader:
   return { members, leader, paused, idleMs };
 }
 
+/** Wartet die Gruppe auf etwas, das nicht mehr kommt? Event-Rueckweg offen, Hunt `paused-event`, oder Rueckkehr zu Daisy, die der Konvoi nicht schafft ("Return route held ..."). */
+export function groupWaiting(state: AnyObj): boolean {
+  if (state.farmingPolicy !== "hunt") return false;
+  const hunt = state.monsterHunt || {};
+  return !!(state.eventReturn?.phase || hunt.stage === "paused-event"
+    || (hunt.stage === "returning" && /held|paused/i.test(String(hunt.message || ""))));
+}
+
 export function createStuckService(_root: string, data: string, port = 3010) {
   const file = path.join(data, "stuck-watch.json");
   let enabled = true;
@@ -52,7 +60,7 @@ export function createStuckService(_root: string, data: string, port = 3010) {
       let crypt = false;
       try { const c = await api("/eagle/crypt"); crypt = !!c.run && c.run.phase !== "idle"; } catch { /* Dienst optional */ }
       const stuck = tracker.observe(members, leader, !!paused || crypt, now, idleMs);
-      const waiting = state.farmingPolicy === "hunt" && !paused && !crypt && !!(state.eventReturn?.phase || state.monsterHunt?.stage === "paused-event");
+      const waiting = !paused && !crypt && groupWaiting(state);
       if (groupStall.observe(waiting, members, now)) {
         const detail = `Gruppe steht >10 min (Event-Rueckweg: ${state.eventReturn?.phase || "-"}, Hunt: ${state.monsterHunt?.stage}, Konvoi: ${state.activeConvoy?.phase || "-"})`;
         groupStall.acted(now);
