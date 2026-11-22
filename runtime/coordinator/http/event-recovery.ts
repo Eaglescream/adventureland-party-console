@@ -14,7 +14,7 @@ interface RecoveryState {
   eventReturn: { event: string } | null;
   anniversary: { eventCycle?: AnniversaryCycle | null };
   eventSessions: Record<string, EventSession | undefined>;
-  statuses: Record<string, { serverLiveEvents?: { name: string }[]; slendermanSearchExhausted?: boolean } | undefined>;
+  statuses: Record<string, { serverLiveEvents?: { name: string }[]; slendermanSearchExhausted?: boolean; seenAt?: number } | undefined>;
 }
 interface RecoveryPorts {
   owned(name: string): unknown;
@@ -94,6 +94,19 @@ export function createEventRecoveryRoutes(state: RecoveryState, ports: RecoveryP
     else disableCombat(name, event);
     return res.json({ ok: true, anniversary: ports.snapshot() });
   }
+  /** Returns true if ANY fresh status report (enabled or not) lists the event as
+   *  server-live. Guards against premature event-return when all opted-in chars
+   *  are temporarily dead/respawning and their serverLiveEvents list is stale. */
+  function anyoneReportsLive(event: string): boolean {
+    const freshCutoff = Date.now() - 10000;
+    return Object.values(state.statuses).some(
+      (status) =>
+        status &&
+        (status.seenAt === undefined || status.seenAt >= freshCutoff) &&
+        Array.isArray(status.serverLiveEvents) &&
+        status.serverLiveEvents.some((entry) => entry?.name === event),
+    );
+  }
   function stillInside(event: string): boolean {
     return ports.active().some((name) => {
       const status = state.statuses[name];
@@ -115,6 +128,8 @@ export function createEventRecoveryRoutes(state: RecoveryState, ports: RecoveryP
       return res.status(409).json({ error: "event absence has not been sustained" });
     if (stillInside(event))
       return res.status(409).json({ error: "an opted-in party member is still inside the event" });
+    if (anyoneReportsLive(event))
+      return res.status(409).json({ error: "server event still reported live by a party member" });
     const eventName = requestText(body.event || "event");
     const session = Object.values(state.eventSessions).find((entry) => entry?.event === eventName);
     const recovery = ports.begin(eventName, session);
