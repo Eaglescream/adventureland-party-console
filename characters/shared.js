@@ -11882,12 +11882,28 @@
     if (map === "goobrawl") return exitGoobrawlForRecovery(travel, current, command);
     if (["abtesting", "ship0"].indexOf(map) < 0)
       throw new Error("No verified event exit mechanism for " + map);
+    // A/B Testing: the arena server blocks all exits while the event is live.
+    // Wait quietly instead of hammering transport() and spamming the log.
+    if (map === "abtesting") {
+      var abtWaitStatus = eventStatus && eventStatus().abtesting;
+      var abtLive = abtWaitStatus && abtWaitStatus.live !== false;
+      if (abtLive) {
+        game_log("A/B Testing event still live; waiting for the server to end it before exit", "#94a3b8");
+        while (current() && character.map === map) {
+          var abtCurStatus = eventStatus && eventStatus().abtesting;
+          if (!abtCurStatus || abtCurStatus.live === false) break;
+          await sleep(5000);
+        }
+        if (!current() || character.map !== map) return;
+      }
+    }
     var savedExit = returnPhaseRecord(command, "event");
     travel.instanceAttempts = Math.max(travel.instanceAttempts || 0, savedExit.exitAttempts || 0);
     if (travel.instanceAttempts >= 3) {
       // Native A/B prize errors can strand an ended arena without an exit.
       // Persist before reconnecting so CODE turnover cannot create a reload loop.
-      if (map === "abtesting" && !eventStatus().abtesting && halloweenFeedCurrent() &&
+      if (map === "abtesting" &&
+          (!eventStatus().abtesting || eventStatus().abtesting.live === false) &&
           !savedExit.exitReconnectAttempted && typeof change_server === "function") {
         await persistEventExitAttempt(command, current, { exitMap: map, exitReconnectAttempted: true });
         if (!current()) return;
@@ -13173,6 +13189,14 @@
   }
   function activeCombatEvent() {
     var status = eventStatus();
+    // Fast path: when physically inside the A/B arena the event is always active,
+    // regardless of anniversary priority or missing buffs.
+    if (character.map === "abtesting" && eventSelected("abtesting")) {
+      var abtFast = status && status.abtesting;
+      if (abtFast && abtFast.live !== false) {
+        return { name: "abtesting", state: abtFast, types: [], kind: "pvp", staging: false };
+      }
+    }
     if (manuallySuppressedEvent) {
       var suppressedState = status && status[manuallySuppressedEvent.name];
       var suppressedId = suppressedState && (suppressedState.id || suppressedState.event_id) || null;
@@ -13671,6 +13695,17 @@
       if (!event) {
         eventTargetTypes = [];
         if (joinedEvent && !eventReturnPending) {
+          // Extra guard for A/B Testing: a char not opted-in (e.g. pulled in by
+          // the leader) will have activeCombatEvent()=null but is still trapped
+          // in the arena. The coordinator already sends partyEventHint=abtesting
+          // for such chars, so this only fires as a belt-and-suspenders check.
+          if (joinedEvent === "abtesting" && character.map === "abtesting") {
+            var abtNativeStatus = eventStatus && eventStatus().abtesting;
+            if (abtNativeStatus && abtNativeStatus.live !== false) {
+              eventMissingSince = 0;
+              return;
+            }
+          }
           if (partyEventHint === joinedEvent && !(joinedEvent === "slenderman" && slenderSearch.exhausted)) {
             eventMissingSince = 0;
             return;
