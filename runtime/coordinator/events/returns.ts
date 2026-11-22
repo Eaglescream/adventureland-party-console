@@ -216,6 +216,11 @@ export function createEventReturns(state: EventReturnState, ports: EventReturnPo
     state.current = recovery;
     releaseObsoleteWalk(recovery);
     if (event === "abtesting") ports.clearABStrategy();
+    // Note: clearABStrategy is called on begin() so the team assignment is rebuilt
+    // from fresh reports at the start of each return cycle.  The check above now
+    // only fires after the two guards in event-recovery.ts confirm the event has
+    // actually ended (anyoneReportsLive returned false), so premature clears are
+    // already prevented at the route level.
     startFrankyExitConvoy(recovery);
     for (const name of participants) issueInitialTown(name, recovery);
     ports.persist();

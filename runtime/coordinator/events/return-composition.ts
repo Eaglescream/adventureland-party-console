@@ -4,6 +4,8 @@ import { recoverExhaustedEventEntry } from './failed-entry.ts';
 import type { EventAttendance } from './attendance-limits.ts';
 import type { EventSession } from './observations.ts';
 import { createHuntReturnHandoff, type HuntReturnState } from "./hunt-return.ts";
+import { recordAbtestingRun } from "./abtesting-telemetry.ts";
+import { join } from "node:path";
 import type {
   EventReturnPorts,
   EventReturnState,
@@ -109,6 +111,22 @@ export function createCoordinatorEventReturns(
       checkpoint: () => ports.checkpoint(),
       capture: (names) => ports.navigation.capture(names),
       clearABStrategy: () => {
+        recordAbtestingRun(
+          state.abtestingStrategy as import("./abtesting.ts").ABStrategy | null,
+          {
+            dataPath: () => join(process.env.AL_DATA_DIR ?? "data", "abtesting-runs.jsonl"),
+            perCharDeaths: () => {
+              const result: Record<string, number> = {};
+              const att = state.eventAttendance;
+              if (att)
+                for (const [name, events] of Object.entries(att))
+                  if (events?.abtesting) result[name] = events.abtesting.deaths;
+              return result;
+            },
+            tokensReceived: () => ({}),
+            finalScore: () => null,
+          },
+        );
         state.abtestingStrategy = null;
       },
       convoy: () => state.activeConvoy,
