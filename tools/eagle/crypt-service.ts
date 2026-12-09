@@ -70,6 +70,8 @@ export function createCryptService(_root: string, data: string, port = 3010) {
   async function tick() {
     if (busy) return; busy = true;
     try {
+      // Aus und kein Lauf aktiv: den 30-MB-Zustand gar nicht erst holen (spart dauerhaft CPU).
+      if (run.phase === "idle" && !settings.enabled) { run.message = "Aus"; return; }
       const state = await readState(), now = Date.now(), party = fighters(state, now);
       const inside = party.length > 0 && party.every((f) => f.map === "crypt");
       const anyInside = party.some((f) => f.map === "crypt");

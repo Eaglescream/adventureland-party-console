@@ -77,8 +77,11 @@ export function createGearService(root: string, data: string, port = 3010) {
   const dangerFile = path.join(data, "gear-danger.json");
   const readDanger = (): DangerDb => { try { return JSON.parse(readFileSync(dangerFile, "utf8")) as DangerDb; } catch { return {}; } };
   let dangerDb: DangerDb | null = null;
+  let dangerIdle = 0;
   async function dangerSample() {
     try {
+      // Gear aus: nur jeder dritte Takt (30 s statt 10 s), der Zustand ist 30 MB gross.
+      if (!load().farm.enabled && dangerIdle++ % 3 !== 0) return;
       const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, unknown>;
       const before = new Set(dangerousMonsters(dangerDb ?? readDanger()));
       dangerDb = observeDanger(dangerDb ?? readDanger(), state, Date.now());
@@ -257,6 +260,7 @@ export function createGearService(root: string, data: string, port = 3010) {
   }
   async function crowdSample() {
     try {
+      if (!load().farm.enabled) return; // nur Anzeige fuer die Gear-Farm
       const state = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
       const crowd = observeCrowd(state, Date.now());
       if (crowd) writeJson(crowdFile, addCrowdSample(readCrowd(), crowd));
