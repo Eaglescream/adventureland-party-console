@@ -70,6 +70,17 @@ export function reconcileQueue(old: Group | undefined | null, members: Member[],
   const recovery=recoverLostTargets(selectedPlan?[...fights,selectedPlan]:fights,members,old?.searches||{},now);
   lostTargets.push(...recovery.lost);
   for(let i=fights.length-1;i>=0;i--)if(recovery.lost.some(t=>targetIdentity(t)===targetIdentity(fights[i])))fights.splice(i,1);
+  // Cave: Ziele, die KEIN Mitglied angreifen darf (Sparring-Partner bei 1 HP, NPCs), melden retentions eligible:false mit
+  // 'no visible hostile'. Ein 'engaged' Kampf gegen sie bliebe sonst fuer immer an der Spitze der Queue (er kann nicht sterben und
+  // gilt als sichtbar), und die angreifbaren Gegner dahinter wuerden nie gewaehlt: die Gruppe stand bis zum Ende des Laufs still.
+  const untouchable=(f:Fight)=>reports.length>0 && reports.every(m=>{
+    const v=m.status!.groupedCombat?.retentions?.find(r=>r.id===f.id&&r.map===f.map&&r.in===f.in);
+    return !!v && !v.eligible && v.reason==='no visible hostile' && now-v.at<=3000;
+  });
+  for(let i=fights.length-1;i>=0;i--)if(untouchable(fights[i])){
+    lostTargets.push({...fights[i],retiredAt:now,reason:'no member may attack this cave target'});
+    fights.splice(i,1);
+  }
   const selector=members.find(m=>m.name===leader);
   const s=selector?.status;
   const score=(t:Target)=>s ? Math.hypot(s.x-t.x,s.y-t.y) : Infinity;
