@@ -54,6 +54,17 @@ test('Escort: Treppen entsperrt -> Escort beendet, Auto-Travel startet wieder',(
  const open=['A','B','C'].map(n=>member(n,{cave:cv({choice:mkChoice({resolved:true}),points:[{id:'dn',label:'d',map:'zone_r1_1',x:300,y:400,down:true,locked:false}]})}));
  const r=decide(view({progress:{enabled:false}},open),m,now+20000);assert.equal(m.escort,undefined);assert.equal(r.kind,'resume');
 });
+test('Escort: erst die uebrigen Pflichtraeume des Stockwerks, dann mit dem Schuetzling zu den Treppen',()=>{
+ const m=newMemory();decide(view({}),m,1000);const now=Date.now();
+ const pts=(done3)=>[{id:'dn',label:'d',map:'zone_r1_1',x:300,y:400,down:true,locked:true},{id:'room:5',kind:'room',label:'r5',map:'zone_r1_1',x:100,y:100,required:true,done:false},{id:'room:3',kind:'room',label:'r3',map:'zone_r1_1',x:200,y:100,required:true,done:done3}];
+ const mem=(choice,done3)=>['A','B','C'].map(n=>member(n,{cave:cv({paused:!!choice&&!choice.resolved,choice,points:pts(done3)})}));
+ decide(view({progress:{enabled:true},travel:{target:{id:'room:5'},stage:'travelling'}},mem(null,false)),m,now-4000);
+ const v=decide(view({progress:{enabled:false}},mem(mkChoice(),false)),m,now);assert.equal(v.kind,'vote');assert.ok(m.escort);
+ const a=decide(view({progress:{enabled:false}},mem(mkChoice({resolved:true}),false)),m,now+3000);
+ assert.notEqual(a.kind,'waypoint');assert.equal(a.kind,'resume');assert.ok(m.escort);
+ const b=decide(view({progress:{enabled:false}},mem(mkChoice({resolved:true}),true)),m,now+20000);
+ assert.equal(b.kind,'waypoint');assert.equal(b.body.x,300);
+});
 test('Shop: nach geloester Begegnung wird der teure Gegenstand gekauft, nur einmal',()=>{
  const m=newMemory();decide(view({}),m,1000);const now=Date.now();
  decide(view({progress:{enabled:false}},choiceMembers(mkChoice({id:'s0'}))),m,now-50000);

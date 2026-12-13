@@ -10,7 +10,7 @@ type AnyObj = Record<string, any>;
 export const POLL_MS = 2000, MAX_LOG_BYTES = 6_000_000;
 
 export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "waypoint" | "buy" | "none"; body?: AnyObj; note?: string }
-export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number }; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
+export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
 export const newMemory = (): Memory => ({ bought: {}, lastWaypoint: 0, intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
 
 const firstCave = (view: AnyObj) => (view.members || []).map((m: AnyObj) => m.observation?.cave).find(Boolean) as AnyObj | undefined;
@@ -27,6 +27,7 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   if (enabled) memory.intent = true;
   else if (memory.lastProgress === true && !paused && d.phase === "active" && !memory.escort && members.every((m) => m.observation?.alive !== false)) memory.intent = false; // Nutzer hat Auto-Travel ausgeschaltet oder manuell gesteuert
   memory.lastProgress = enabled;
+  if (d.travel?.target?.id) memory.lastTarget = String(d.travel.target.id); // Raum der Begegnung = zuletzt angefahrenes Ziel
   if (!memory.intent || !allFresh(view)) return { kind: "none" };
 
   if (d.phase === "held") {
@@ -46,7 +47,7 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
     const pick = chooseOption(choice as any, { gold: Number(cave.gold) || 0, amber: Number(cave.amber) || 0 });
     if (!pick) return { kind: "none", note: `keine sichere Option bei "${choice.title}" - bitte selbst entscheiden` };
     memory.votes[choice.id] = { at: now, n: seen.n + 1 };
-    if (pick.effect === "escort") memory.escort = { run: String(d.run), floor: Number(cave.floor), since: now };
+    if (pick.effect === "escort") memory.escort = { run: String(d.run), floor: Number(cave.floor), since: now, room: memory.lastTarget };
     return { kind: "vote", note: `${choice.title}: ${pick.option} (${pick.reason})`, body: { action: "vote", run: d.run, choice: choice.id, option: pick.option,
       confirmed: pick.cost > 0 || pick.amber > 0 ? true : undefined, cost: pick.cost, amber: pick.amber, operationId: `auto:vote:${d.run}:${choice.id}:${seen.n + 1}` } };
   }
@@ -71,13 +72,16 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   if (esc && (esc.run !== d.run || esc.floor !== Number(cave.floor) || now - esc.since > 8 * 60_000)) memory.escort = undefined;
   else if (esc) {
     const down = (cave.points || []).find((p: AnyObj) => p.down && !p.exit);
+    // Die Treppen bleiben zu, solange das Stockwerk nicht fertig ist: erst die uebrigen Pflichtraeume (normale Reise), dann mit dem Schuetzling zu den Treppen.
+    const others = (cave.points || []).filter((p: AnyObj) => p.required && !p.done && !p.exit && !p.down && p.id !== esc.room && p.map === down?.map);
     if (!down || !down.locked) { memory.escort = undefined; }
+    else if (others.length) { /* Escort zurueckgestellt: unten faellt die Automatik auf Auto-Travel zurueck */ }
     else if (!paused && allAlive && !d.travel && now - memory.lastWaypoint > 10_000) {
       if (esc.sentAt && now - esc.sentAt > 30_000) { memory.escort = undefined; return { kind: "none", note: "Escort nicht abgeschlossen - bitte selbst pruefen" }; }
       memory.lastWaypoint = now; esc.sentAt ||= now;
       return { kind: "waypoint", note: "Escort: zu den Treppen nach unten laufen", body: { action: "waypoint", run: d.run, map: down.map, x: down.x, y: down.y, operationId: `auto:escort:${d.run}:${now}` } };
     }
-    if (memory.escort) return { kind: "none" };
+    if (memory.escort && !others.length) return { kind: "none" };
   }
   if (!paused && !enabled && !d.travel && allAlive && now - memory.lastResume > 8000 && !Object.keys(d.commands || {}).some((n) => ["vote", "revival", "buy", "talk"].includes(d.commands[n]?.action) && !(members.find((m) => m.name === n)?.observation?.action?.id === d.commands[n]?.id && members.find((m) => m.name === n)?.observation?.action?.status === "complete") && !(d.commands[n]?.action === "vote" && members.find((m) => m.name === n)?.observation?.cave?.choice?.resolved)))
     { memory.lastResume = now; return { kind: "resume", note: "Auto-Travel nach Begegnung/Wiederbelebung wieder starten", body: { action: "progress", enabled: true, operationId: `auto:resume:${d.run}:${now}` } }; }
@@ -90,7 +94,7 @@ export function createCaveAuto(_root: string, data: string, port = 3010) {
   try { if (existsSync(settingsFile)) enabled = JSON.parse(readFileSync(settingsFile, "utf8")).enabled !== false; } catch { /* Standard: an */ }
   const memory = newMemory(), origin = `http://127.0.0.1:${port}`;
   let busy = false, message = "Wartet auf einen Cave-Lauf"; const recent: AnyObj[] = [];
-  let lastChoiceId = "", lastResolved = "", lastFloor = -1, lastAlive: Record<string, boolean> = {}, lastPhase = "", lastTravel = "", travelAt = 0;
+  let lastChoiceId = "", lastResolved = "", lastFloor = -1, lastAlive: Record<string, boolean> = {}, lastPhase = "", lastTravel = "", travelAt = 0, lastStairs = "";
   function log(event: string, extra: AnyObj = {}, view?: AnyObj) {
     const cave = view ? firstCave(view) : undefined;
     const row = { t: new Date().toISOString(), event, run: view?.state?.run, floor: cave?.floor, remainingMs: cave?.remainingMs, gold: cave?.gold, amber: cave?.amber, ...extra };
@@ -114,6 +118,11 @@ export function createCaveAuto(_root: string, data: string, port = 3010) {
       if (lastTravel) log("travel-stage", { ended: lastTravel, ms: now - travelAt, next: travelKey || "arrived/idle" }, view);
       lastTravel = travelKey; travelAt = now;
     }
+    // Treppenzustand: wann gehen sie auf (Escort-Beobachtung)? Nur bei Aenderung.
+    const stairs = (cave?.points || []).find((p: AnyObj) => p.down && !p.exit);
+    const stairsKey = cave && stairs ? `${cave.floor}|${stairs.locked ? "locked" : "open"}|${(cave.points || []).filter((p: AnyObj) => p.required && !p.done && !p.exit && !p.down).length}` : "";
+    if (stairsKey && stairsKey !== lastStairs) { log("stairs", { state: stairsKey, escort: !!memory.escort }, view); }
+    lastStairs = stairsKey;
     if (cave && cave.floor !== lastFloor) { log("floor", { floor: cave.floor }, view); lastFloor = cave.floor; }
     if (choice && choice.id !== lastChoiceId) {
       lastChoiceId = choice.id;
