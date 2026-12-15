@@ -266,3 +266,29 @@ test('Pull-Sicherung: ungeheilt muss der Rogue 4 s ueberstehen (Hawk-Pull), schw
  assert.equal(fan(mk(480,1)),null,'ein Hawk ist in Ordnung');
  assert.equal(fan(mk(480,4)),'unsafe combined pull','vier Hawks auf einmal sind zu viel, auch mit Priest');
 });
+
+test('Fan zieht keine Boss-Rudel: acht Plantoids (120.000 HP) werden nicht dazugeholt, der Hauptfeind wird einzeln bekaempft',()=>{
+ const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+ r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+ r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+ const boss=r.add('p0',{hp:120000,max_hp:120000,attack:640,frequency:1.2,target:'Priest'});
+ const adds=[1,2,3,4].map(i=>r.add('p'+i,{hp:120000,max_hp:120000,attack:640,frequency:1.2}));
+ assert.equal(blocked(r.w,decision('fanofknives',[boss,adds[0]])),'unsafe combined pull','ein zweiter Plantoid wuerde den Rogue ueber den ganzen Kampf toeten');
+ assert.equal(bestAttack(r.w,boss,d=>!blocked(r.w,d)),null,'der Hauptfeind wird mit dem Normalangriff bekaempft');
+});
+test('Fan zieht keine Mummy-Gruppe: drei freie Mummys nacheinander toeten den Rogue, einer ist in Ordnung',()=>{
+ const mk=n=>{const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+  r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+  r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+  return {r,ts:Array.from({length:n},(_,i)=>r.add('m'+i,{hp:12000,max_hp:12000,attack:420,frequency:1}))};};
+ const fan=x=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(mk(1)),null);assert.equal(fan(mk(3)),'unsafe combined pull');
+});
+test('Fan bleibt gegen leichte Rudel frei: fuenf Bats mit 9.600 HP werden weiter gezogen',()=>{
+ const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+ r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+ r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+ const ts=Array.from({length:5},(_,i)=>r.add('b'+i,{hp:9600,max_hp:9600,attack:50,frequency:1,target:i?undefined:'Priest'}));
+ assert.equal(blocked(r.w,decision('fanofknives',ts)),null);
+ assert.equal(bestAttack(r.w,ts[0],d=>!blocked(r.w,d))?.skill,'fanofknives');
+});

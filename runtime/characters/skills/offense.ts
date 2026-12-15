@@ -1,4 +1,4 @@
-import { blocked, cost, unlocked, unrestrictedCleave } from './eligibility.ts';
+import { blocked, cost, heavyLimit, unlocked, unrestrictedCleave } from './eligibility.ts';
 import { damage, usefulDamage, purifiable } from './damage.ts';
 import { decision, type Combatant, type SkillDecision, type SkillId, type SkillWorld } from './types.ts';
 
@@ -7,7 +7,9 @@ export function attackChoices(w: SkillWorld, primary: Combatant): SkillDecision[
     w.actor.ctype === 'rogue' ? ['fanofknives'] : [];
   return ids.map(id => {
     const cap = w.skills[id]?.max_targets || (id === '5shot' || id === 'fanofknives' ? 5 : id === '3shot' ? 3 : 1);
-    const targets = [primary, ...w.context.monsters.filter(t => t.id !== primary.id)]
+    // Schwere Nebenziele (Boss-Rudel, Plantoid) bekommen keinen verteilten Schaden: der Hauptfeind soll sterben, nicht alle ein bisschen.
+    const limit = heavyLimit(w);
+    const targets = [primary, ...w.context.monsters.filter(t => t.id !== primary.id && t.hp <= limit)]
       .filter(t => !blocked(w, decision(id, [t])))
       .sort((a, b) => Number(b.id === primary.id) - Number(a.id === primary.id) ||
         usefulDamage(w, id, b) - usefulDamage(w, id, a) || a.id.localeCompare(b.id)).slice(0, cap);

@@ -64,6 +64,32 @@ function hostileAllowed(w: SkillWorld, d: SkillDecision, target: SkillDecision['
   return w.allowed(target, d.skill) && (!target.immune || !!w.skills[d.skill]?.pierces_immunity);
 }
 const PULL_RAW_SECONDS = 4;
+// Gruppen-Rohschaden pro Sekunde (Angriff x Frequenz aller lebenden Mitglieder in 450 Reichweite). Heiler und Bewegung kosten Schaden,
+// deshalb zaehlt nur ein Teil davon. Ein Ziel ist SCHWER, wenn die Gruppe laenger als HEAVY_SECONDS braucht, es allein zu toeten
+// (Plantoid 120.000 HP: rund 30 s, Mummy 12.000 HP: rund 3 s).
+const GROUP_EFFICIENCY = .6, HEAVY_SECONDS = 12;
+export function groupDps(w: SkillWorld): number {
+  const near = (a: SkillWorld['actor'] | SkillWorld['context']['allies'][number]) => !a.rip && a.hp > 0 &&
+    (a.name === w.actor.name || Math.hypot(Number(a.x) - Number(w.actor.x), Number(a.y) - Number(w.actor.y)) <= 450);
+  const members = [w.actor, ...w.context.allies.filter(a => a.name !== w.actor.name)].filter(near);
+  const raw = members.reduce((sum, a) => sum + (Number(a.attack) || 0) * Math.max(1, Number(a.frequency) || 1), 0);
+  return Math.max(1, raw) * GROUP_EFFICIENCY;
+}
+/** Schwere Ziele darf ein Flaechenangriff nicht zusaetzlich ziehen und nicht mitverteilen: der Schaden verpufft, und jedes weitere Monster bleibt lange am Leben. */
+export const heavyLimit = (w: SkillWorld) => groupDps(w) * HEAVY_SECONDS;
+function clearCostOk(w: SkillWorld, context: SkillWorld['context'], pulled: Set<string>): boolean {
+  // Schaden, den der Akteur nimmt, bis ALLE Monster auf ihm tot sind (Bestehende zuerst, dann die gezogenen, kleine vor grossen).
+  const onActor = context.monsters.filter(m => m.target === w.actor.name && !m.dead && m.hp > 0);
+  const queue = [...onActor.filter(m => !pulled.has(m.id)), ...onActor.filter(m => pulled.has(m.id)).sort((a, b) => a.hp - b.hp)];
+  const dps = groupDps(w);
+  let elapsed = 0, damageTaken = 0;
+  for (const m of queue) {
+    elapsed += m.hp / dps;
+    damageTaken += incomingDps({ ...w, context: { ...context, monsters: [m] } }, w.actor) * elapsed;
+  }
+  const net = Math.max(0, damageTaken - healSupport(w) * elapsed);
+  return w.actor.hp - net > w.actor.max_hp * .3;
+}
 function safePull(w: SkillWorld, d: SkillDecision): boolean {
   if (w.context.mode === 'event' || w.context.mode === 'blocked' || !w.skills[d.skill]?.hostile) return true;
   const pulled = new Set(d.targets.filter(t => !t.target).map(t => t.id));
@@ -75,7 +101,8 @@ function safePull(w: SkillWorld, d: SkillDecision): boolean {
   const net = Math.max(0, incoming - healSupport(w));
   // Ungeheilt muss der Rogue PULL_RAW_SECONDS ueberstehen: die geschaetzte Heilung kann ausfallen (Cooldown, Mana, der Priest heilt auch andere).
   // 2,5 s liessen vier Hawks (je ca. 420 Schaden/s) auf einmal zu; bei schwachen Gegnern (Bats, Krabben) greift die Grenze nie.
-  return w.actor.hp - net * 2 > w.actor.max_hp * .3 && w.actor.hp - incoming * PULL_RAW_SECONDS > 0;
+  // Zusaetzlich bei Mehrfachangriffen: den ganzen Kampf bis zum letzten gezogenen Monster ueberstehen, nicht nur die ersten Sekunden (4 s sagen bei 120.000 HP nichts). Einzelziele bleiben wie bisher.
+  return w.actor.hp - net * 2 > w.actor.max_hp * .3 && w.actor.hp - incoming * PULL_RAW_SECONDS > 0 && (d.targets.length < 2 || clearCostOk(w, context, pulled));
 }
 /** Heilung pro Sekunde, mit der ein Priest in Reichweite den Akteur voraussichtlich versorgt (konservativ: halbe Leistung). */
 export function healSupport(w: SkillWorld): number {
