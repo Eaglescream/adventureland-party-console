@@ -450,6 +450,7 @@ export const ConnectedCharacterCard = memo(function ConnectedCharacterCard({
         <ConnectedCombatLog character={char.name} />
         {char.ctype !== 'merchant' ? (
           <FarmingModeControl
+            isLeader={state.leader === char.name}
             settingsOpen={farmingSettingsCharacter === name}
             onSettingsOpenChange={onFarmingSettingsOpenChange}
             farmArea={farming.farmArea}

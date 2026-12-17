@@ -10,7 +10,6 @@ import { Sprite } from "./sprite";
 import { SpriteCrop } from "./sprite-crop";
 import type { RankedMonster } from "@/lib/xp-rank";
 import { XpAutoToggle } from "./xp-auto-toggle";
-import { GearFarmToggle } from "./gear-farm-toggle";
 
 export const MonsterFocusPicker = memo(function MonsterFocusPicker({
   monsters,
@@ -171,7 +170,6 @@ export const MonsterFocusPicker = memo(function MonsterFocusPicker({
           className="w-80 border border-emerald-800 bg-[#091614] p-2 text-emerald-50"
         >
           <XpAutoToggle />
-          <GearFarmToggle />
           {suggestions?.length ? (
             <div className="mb-2 rounded border border-emerald-700/70 bg-black/30 p-2">
               <p className="mb-1 font-mono text-[10px] uppercase text-emerald-300">Best XP/h (measured where available, else model)</p>

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { callGear, type CatalogEntry, type FarmConfig, type RiskClass } from "./gear-planner-model";
+import { refreshGear } from "./gear-farm-store";
 
 const field = "h-8 rounded border border-emerald-800 bg-black/40 px-2 text-xs text-emerald-50";
 const CLASS_TEXT: Record<RiskClass, string> = { safe: "safe", normal: "normal", cheap: "cheap" };
@@ -50,7 +51,7 @@ export function GearFarmSettings({ farm, catalog, onChanged }: { farm: FarmConfi
   const [cls, setCls] = useState<RiskClass>("safe");
   async function patch(change: Partial<FarmConfig>) {
     setBusy(true);
-    try { const next = await callGear({ action: "farm", patch: change }); onChanged(next.farm); setProblem(""); }
+    try { const next = await callGear({ action: "farm", patch: change }); onChanged(next.farm); void refreshGear(); setProblem(""); }
     catch (e) { setProblem(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
   const nameOf = (id: string) => catalog.find((c) => c.id === id)?.name || id;
@@ -58,14 +59,25 @@ export function GearFarmSettings({ farm, catalog, onChanged }: { farm: FarmConfi
   const overrides = Object.entries(farm.riskOverrides || {});
   return (
     <div>
-      <Section title="Gear farm" hint="Dry run only shows what would happen: nothing is moved, bought or upgraded.">
-        <Check label="Gear farm on" checked={farm.enabled} disabled={busy} onChange={(v) => void patch({ enabled: v })} tone="accent-lime-500" />
-        <Check label="Dry run" hint="Show only, do not move the party or spend gold." checked={farm.dryRun} disabled={busy || !farm.enabled} onChange={(v) => void patch({ dryRun: v })} tone="accent-lime-500" />
-        <Check label="Merchant routine" hint="Fetch, upgrade, compound and hand over plan parts." checked={farm.autoMerchant} disabled={busy} onChange={(v) => void patch({ autoMerchant: v })} tone="accent-lime-500" />
-        <Check label="Auto-equip" hint="Characters put on finished parts themselves." checked={farm.autoEquip} disabled={busy} onChange={(v) => void patch({ autoEquip: v })} tone="accent-lime-500" />
-        <Check label="Allow buying" hint="Buy-orders and shop purchases for missing parts." checked={farm.allowBuy} disabled={busy} onChange={(v) => void patch({ allowBuy: v })} tone="accent-lime-500" />
-        <Check label="Allow dangerous targets" checked={farm.allowRisky} disabled={busy} onChange={(v) => void patch({ allowRisky: v })} tone="accent-amber-500" />
+      <div className={`mt-3 rounded border p-2 text-xs ${farm.enabled ? (farm.dryRun ? "border-amber-700/70 bg-amber-950/30" : "border-lime-700/70 bg-lime-950/30") : "border-emerald-800 bg-black/30"}`}>
+        <p className="font-mono text-[10px] uppercase text-lime-300">Gear farm: {farm.enabled ? (farm.dryRun ? "on, practice mode" : "on, live") : "off"}</p>
+        <p className="mt-1 text-emerald-100/70">It works out which parts your plans are missing, sends the party to the fastest place to get them, and lets the merchant upgrade, buy and hand over parts. It is a farming mode: you can also pick <b>Gear</b> in the leader&apos;s Farming settings.</p>
+        <div className="mt-2 space-y-1.5">
+          <Check label="Gear farm on" checked={farm.enabled} disabled={busy} onChange={(v) => void patch({ enabled: v })} tone="accent-lime-500" />
+          <Check label="Practice mode" hint="Only shows what it would do. Nothing is moved, bought or upgraded. Turn off to go live." checked={farm.dryRun} disabled={busy || !farm.enabled} onChange={(v) => void patch({ dryRun: v })} tone="accent-amber-500" />
+        </div>
+      </div>
+      <Section title="What the merchant may do">
+        <Check label="Upgrade and hand over parts" hint="Upgrades, compounds and delivers parts to the characters." checked={farm.autoMerchant} disabled={busy} onChange={(v) => void patch({ autoMerchant: v })} tone="accent-lime-500" />
+        <Check label="Put on finished parts" hint="Characters equip finished parts themselves." checked={farm.autoEquip} disabled={busy} onChange={(v) => void patch({ autoEquip: v })} tone="accent-lime-500" />
+        <Check label="Buy missing parts" hint="Buy-orders and shop purchases, within the market limits under Advanced." checked={farm.allowBuy} disabled={busy} onChange={(v) => void patch({ allowBuy: v })} tone="accent-lime-500" />
       </Section>
+      <details className="mt-3 rounded border border-emerald-900 bg-black/20 p-2 text-xs">
+        <summary className="cursor-pointer font-mono text-[10px] uppercase text-emerald-300">Advanced: safety, market, farm spot</summary>
+        <div className="mt-1">
+        <Section title="Danger">
+          <Check label="Allow dangerous targets" hint="Also farm monsters the group may not survive." checked={farm.allowRisky} disabled={busy} onChange={(v) => void patch({ allowRisky: v })} tone="accent-amber-500" />
+        </Section>
       <Section title="Upgrade safety" hint="Value in hours of group income. Expensive parts use the offering with the best affordable chance and never run without it; cheap parts never use an offering.">
         <Num label="Expensive from" unit="h" step={0.5} value={farm.safeHours} disabled={busy} onCommit={(v) => void patch({ safeHours: v })} hint="Value at or above this = safe" />
         <Num label="Cheap below" unit="h" step={0.5} value={farm.cheapHours} disabled={busy} onCommit={(v) => void patch({ cheapHours: v })} hint="Must stay below the expensive limit" />
@@ -106,6 +118,8 @@ export function GearFarmSettings({ farm, catalog, onChanged }: { farm: FarmConfi
           ))}
         </div>
       </Section>
+        </div>
+      </details>
       {problem && <p className="mt-2 text-xs text-rose-300">{problem}</p>}
     </div>
   );
