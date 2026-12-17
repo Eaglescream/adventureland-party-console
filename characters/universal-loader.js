@@ -1,9 +1,36 @@
 // Generated from TypeScript; run npm run build:runtime -- --publish. Do not edit.
 "use strict";
 (() => {
+  // runtime/lifecycle/abort-signals.ts
+  function anySignal(signals) {
+    const host = AbortSignal;
+    if (typeof host.any === "function" && signals.every((signal) => signal instanceof AbortSignal))
+      return host.any(signals);
+    if (signals.length === 1) return signals[0];
+    const controller = new AbortController();
+    const listeners = [];
+    const settle = (source2) => {
+      for (const [signal, listener] of listeners) signal.removeEventListener("abort", listener);
+      listeners.length = 0;
+      controller.abort(source2.reason);
+    };
+    for (const signal of signals) {
+      if (signal.aborted) {
+        settle(signal);
+        break;
+      }
+      const listener = () => settle(signal);
+      listeners.push([signal, listener]);
+      signal.addEventListener("abort", listener, { once: true });
+    }
+    return controller.signal;
+  }
+
   // runtime/characters/loader-artifact.ts
   async function classArtifact(read, name) {
-    const manifest = JSON.parse(await read("manifest.json"));
+    return manifestClass(JSON.parse(await read("manifest.json")), name);
+  }
+  function manifestClass(manifest, name) {
     const entry = manifest.classes?.[name];
     if (manifest.schema !== 1 || !entry || !/^generated\/[a-f0-9]{64}\/[a-z]+\.js$/.test(entry.file))
       throw new Error("Invalid compiled class manifest");
@@ -20,7 +47,7 @@
   }
 
   // runtime/steam/connection.ts
-  var steamBridgeVersion = 12;
+  var steamBridgeVersion = 15;
   function needsSteamBridge(bridge, server2) {
     return !bridge || bridge.version !== steamBridgeVersion || bridge.server !== server2;
   }
@@ -62,10 +89,13 @@
   var loading = false;
   var bridgeLoading = false;
   var timer;
+  var hostActivation;
+  var missingRecordAt = 0;
+  var MISSING_RECORD_RECHECK_MS = 1e4;
   async function source(file) {
     const response = await fetch(baseUrl + file + "?t=" + Date.now(), {
       cache: "no-store",
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(6e3)])
+      signal: anySignal([abort.signal, AbortSignal.timeout(6e3)])
     });
     if (!response.ok) throw new Error(`CODE ${file}: HTTP ${response.status}`);
     return response.text();
@@ -89,6 +119,9 @@
     root.partyRoleRunner?.stop();
     root.sharedRoutine?.stop();
     if (!current()) return;
+    root.__partyCodeHash = signature;
+    root.__partyConsoleMaintenance = gameHost.__partyConsoleMaintenance;
+    root.__partyConsoleMaintenanceAt = gameHost.__partyConsoleMaintenanceAt;
     compiled();
     if (!current()) return;
     lastSource = signature;
@@ -103,12 +136,30 @@
     if (loading || !current()) return;
     loading = true;
     try {
-      const entry = await classArtifact(source, root.character.ctype);
+      let activation = null;
+      if (lastSource !== null && hostActivation === null && Date.now() - missingRecordAt < MISSING_RECORD_RECHECK_MS) return;
+      try {
+        activation = JSON.parse(await source("activation.json"));
+        missingRecordAt = 0;
+      } catch (error) {
+        if (lastSource !== null) {
+          missingRecordAt = Date.now();
+          return;
+        }
+      }
+      if (activation && (typeof activation.id !== "string" || !activation.id)) throw Error("Invalid CODE activation");
+      if (activation?.maintenance && (activation.serverNow || 0) >= (gameHost.__partyConsoleMaintenanceAt || 0)) {
+        gameHost.__partyConsoleMaintenance = activation.maintenance;
+        gameHost.__partyConsoleMaintenanceAt = activation.serverNow;
+      }
+      await refreshControl();
+      const entry = activation ? manifestClass(activation.manifest, root.character.ctype) : await classArtifact(source, root.character.ctype);
       if (entry.sha256 === lastSource && !force) return;
       const compiled = await compileArtifact(source, entry, baseUrl);
       if (!current()) return;
+      if (lastSource !== null && occupied()) return;
       if (needsNewFrame()) {
-        if (!occupied()) replaceFrame();
+        replaceFrame();
         return;
       }
       install(entry.sha256, compiled);
@@ -129,6 +180,30 @@
     root.partyRoleRunner?.stop();
     if (root.parent === gameHost) root.sharedRoutine?.stop();
   }
+  var controlLoading = false;
+  function observeActivation(value) {
+    const published = hostActivation === null && typeof value.activation === "string";
+    hostActivation = "activation" in value ? value.activation ?? null : void 0;
+    if (published && !deliberatelyStopped()) void refresh();
+  }
+  async function refreshControl() {
+    if (controlLoading || !current()) return;
+    controlLoading = true;
+    try {
+      const response = await fetch(server + "/party-api/console-deployment", { cache: "no-store", signal: anySignal([abort.signal, AbortSignal.timeout(3e3)]) });
+      if (!response.ok) return;
+      const value = await response.json();
+      if (!current() || value.serverNow < (gameHost.__partyConsoleMaintenanceAt || 0)) return;
+      observeActivation(value);
+      gameHost.__partyConsoleMaintenance = value.consoleMaintenance;
+      gameHost.__partyConsoleMaintenanceAt = value.serverNow;
+      root.sharedRoutine?.receiveConsoleMaintenance?.(value.consoleMaintenance, value.serverNow);
+      if (value.consoleMaintenance) root.__partyStatusSuccessAt = Date.now();
+    } catch {
+    } finally {
+      controlLoading = false;
+    }
+  }
   root.__partyCodeLoader = { dispose };
   root.addEventListener?.("pagehide", dispose);
   async function refreshBridge() {
@@ -145,11 +220,12 @@
   }
   if (!gameHost.caracAL) {
     void refreshBridge();
-    timer = setInterval(() => {
-      void refreshBridge();
-      if (!deliberatelyStopped()) void refresh();
-    }, 2e3);
   }
+  timer = setInterval(() => {
+    void refreshControl();
+    if (!gameHost.caracAL) void refreshBridge();
+    if (!deliberatelyStopped()) void refresh();
+  }, 2e3);
   function deliberatelyStopped() {
     return gameHost.localStorage?.getItem("party-code-stopped:" + gameHost.character?.name) === "1";
   }

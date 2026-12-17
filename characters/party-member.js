@@ -1,6 +1,34 @@
 // Generated from TypeScript; run npm run build:runtime -- --publish. Do not edit.
 "use strict";
 (() => {
+  // runtime/characters/movement-correction.ts
+  function observeMovementCorrections(host, walking, pause, now) {
+    const socket = host.parent.socket;
+    const records = [];
+    function accepted(value) {
+      if (!value || typeof value !== "object") return false;
+      const p = value, c = host.character;
+      return typeof p.x === "number" && Number.isFinite(p.x) && typeof p.y === "number" && Number.isFinite(p.y) && c.real_x === p.x && c.real_y === p.y;
+    }
+    function corrected(value) {
+      try {
+        if (!accepted(value) || !walking() || host.is_transporting(host.character) || !host.can_walk(host.character)) return;
+        const c = host.character, record = { at: now(), map: c.map, in: c.in, x: c.real_x, y: c.real_y, stopRequested: false };
+        records.push(record);
+        if (records.length > 4) records.shift();
+        pause();
+        record.stopRequested = true;
+      } catch {
+      }
+    }
+    if (socket.on && (socket.off || socket.removeListener)) socket.on("correction", corrected);
+    function dispose() {
+      if (socket.off) socket.off("correction", corrected);
+      else socket.removeListener?.("correction", corrected);
+    }
+    return { report: () => records.map((record) => ({ ...record })), dispose };
+  }
+
   // runtime/characters/movement-error.ts
   function movementError(value) {
     if (value instanceof Error) return value;
@@ -32,9 +60,10 @@
     const v = p;
     return typeof v.map === "string" && /^[\w-]+$/.test(v.map) && Number.isFinite(v.x) && Number.isFinite(v.y);
   }
+  var generatedFloor = (name) => /^zone_[a-f0-9]+_\d+$/.test(name);
   function geometryFingerprint(g) {
     const geometry = g.geometry;
-    const maps = Object.keys(g.maps).sort().map((name) => {
+    const maps = Object.keys(g.maps).filter((name) => !generatedFloor(name)).sort().map((name) => {
       const m = g.maps[name], collision = geometry?.[name];
       const transporters = (m.npcs || []).filter((n) => n.id === "transporter").map((n) => n.position);
       return [name, collision?.x_lines || [], collision?.y_lines || [], m.spawns, m.doors || [], transporters, !!m.instance, m.event || null];
@@ -46,6 +75,36 @@
       b = Math.imul(b, 33) ^ value.charCodeAt(i);
     }
     return `${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}-${value.length}`;
+  }
+  var sized = (value) => [value, value?.length];
+  function mapInputs(name, m, collision) {
+    return [
+      name,
+      m,
+      collision,
+      ...sized(collision?.x_lines),
+      ...sized(collision?.y_lines),
+      ...sized(m.spawns),
+      ...sized(m.doors),
+      ...sized(m.npcs),
+      m.instance,
+      m.event
+    ];
+  }
+  function geometryInputs(g) {
+    const geometry = g.geometry;
+    const places = g.npcs.transporter?.places;
+    const inputs = [g.geometry, g.maps, g.npcs, places, places && Object.keys(places).length];
+    for (const name in g.maps) if (!generatedFloor(name)) inputs.push(...mapInputs(name, g.maps[name], geometry?.[name]));
+    return inputs;
+  }
+  var fingerprints = /* @__PURE__ */ new WeakMap();
+  function cachedGeometryFingerprint(g) {
+    const inputs = geometryInputs(g), cached = fingerprints.get(g);
+    if (cached && cached.inputs.length === inputs.length && cached.inputs.every((input, index) => input === inputs[index])) return cached.value;
+    const value = geometryFingerprint(g);
+    fingerprints.set(g, { inputs, value });
+    return value;
   }
 
   // runtime/characters/movement-relocation.ts
@@ -128,6 +187,7 @@
     let running = false, failure = "", deadline = 0, serial = 0, limit = 3e4;
     let hardDeadline = 0, hardLimit = 3e4, lastIndex, advancedAt = 0, progressValid = false;
     let searchQueue;
+    let metrics, lastSliceStart;
     function cancel() {
       running = false;
       serial++;
@@ -136,6 +196,8 @@
     }
     function begin(destination, town, now, timeout = 3e4, progressLimit) {
       cancel();
+      metrics = void 0;
+      lastSliceStart = void 0;
       failure = "";
       limit = timeout;
       deadline = now + timeout;
@@ -176,12 +238,74 @@
       cancel();
       throw Error(reason);
     }
+    function search() {
+      if (!host.smart.searching) native.start();
+      else if (!host.smart.found) native.next();
+    }
+    function sliceProfile() {
+      const parent = host.parent, version = Number(parent?.__partyClientVersion || host.G?.version);
+      if (![15555, 17665].includes(version)) return { version, reason: "unverified-version" };
+      const descriptor = Object.getOwnPropertyDescriptor(parent, "is_hidden");
+      const visibility = descriptor && "value" in descriptor ? descriptor.value : void 0;
+      if (!descriptor) return { version, reason: "hook-unavailable" };
+      if (!descriptor || !("value" in descriptor) || !descriptor.writable) return { version, reason: "hook-not-writable" };
+      if (typeof visibility !== "function") return { version, reason: "hook-unavailable" };
+      return { version, visibility };
+    }
+    function recordSlice(started, profile) {
+      let hidden;
+      try {
+        hidden = profile.visibility?.();
+      } catch {
+      }
+      metrics ??= {
+        version: Number.isFinite(profile.version) ? profile.version : void 0,
+        mode: profile.visibility ? "40ms" : "native",
+        reason: profile.reason,
+        hidden,
+        calls: 0,
+        totalMs: 0,
+        maxMs: 0,
+        intervalTotal: 0,
+        intervalMin: Infinity,
+        intervalMax: 0
+      };
+      if (lastSliceStart !== void 0) {
+        const interval = Math.max(0, started - lastSliceStart);
+        metrics.intervalTotal += interval;
+        metrics.intervalMin = Math.min(metrics.intervalMin, interval);
+        metrics.intervalMax = Math.max(metrics.intervalMax, interval);
+      }
+      lastSliceStart = started;
+      metrics.calls++;
+    }
+    function searchSlice() {
+      const profile = sliceProfile(), started = performance.now();
+      recordSlice(started, profile);
+      if (profile.visibility) host.parent.is_hidden = () => false;
+      try {
+        search();
+      } finally {
+        if (profile.visibility) host.parent.is_hidden = profile.visibility;
+        const elapsed = Math.max(0, performance.now() - started);
+        metrics.totalMs += elapsed;
+        metrics.maxMs = Math.max(metrics.maxMs, elapsed);
+      }
+    }
+    function report() {
+      if (!metrics) return;
+      const { intervalTotal, intervalMin, intervalMax, ...sample } = metrics;
+      return { ...sample, intervals: {
+        minMs: sample.calls > 1 ? intervalMin : 0,
+        maxMs: intervalMax,
+        meanMs: sample.calls > 1 ? intervalTotal / (sample.calls - 1) : 0
+      } };
+    }
     function tick(now) {
       if (!running) throw Error("Native search not initialized");
       if (lastIndex !== void 0) observeProgress(now);
       checkDeadline(now);
-      if (!host.smart.searching) native.start();
-      else if (!host.smart.found) native.next();
+      searchSlice();
       observeProgress(now);
       if (!host.smart.moving && !host.smart.found) throw Error("Native planner found no route");
       if (!host.smart.found) return;
@@ -189,12 +313,16 @@
       cancel();
       return plot;
     }
-    return { begin, tick, cancel };
+    return { begin, tick, cancel, report };
   }
 
   // runtime/characters/movement-executor.ts
   function transitionLabel(step) {
     return step.method === "leave" ? "leave transition" : step.town ? "town warp" : "map transition";
+  }
+  function retryableCompletionBarrier(error) {
+    const request = error.partyRequest;
+    return request?.path === "/movement-barrier" && request.kind !== "aborted" && request.status !== 409 && retryableMovementRequest(error);
   }
   function createMovementExecutor(host, state, validation, now, townReady = () => true, lootCollected = () => true) {
     let issued, index = 0, barrierPending = false, barrierReady = false, lastBarrier = 0, waitingBarrier = false;
@@ -250,7 +378,11 @@
       options.barrier(step, index, completed).then((ready) => {
         if (issued === captured) barrierReady = ready;
       }, (error) => {
-        if (issued === captured && issued) issued.error = movementError(error);
+        if (issued === captured && issued && !issued.error) {
+          const failure = movementError(error);
+          issued.error = failure;
+          if (completed && retryableCompletionBarrier(failure)) issued.completionBarrierError = failure;
+        }
       }).finally(() => {
         if (issued === captured) barrierPending = false;
       });
@@ -393,6 +525,25 @@
       current.error = reason;
       current.townUnavailable = /cooldown|unavailable|not.ready|no.mp|disabled/i.test(reason);
     }
+    function terminalIssued(current) {
+      return !current.finished && (!current.error || current.error === current.completionBarrierError) && !!current.acknowledged && state.plot.length === 1 && state.plot[0] === current.step && !!isTransition(current.step);
+    }
+    function settledPosition(p, step) {
+      return !host.character.moving && !host.is_transporting(host.character) && p.map === step.map && String(p.in ?? p.map) === String(step.in ?? step.map) && distance(p, step) <= 1;
+    }
+    function settleTerminal(options) {
+      const current = issued, p = position();
+      if (!current || !terminalIssued(current) || !settledPosition(p, current.step)) return void 0;
+      const receipt = { step: index, destination: { ...current.step }, acknowledged: true };
+      notifyTown(current, options, "complete");
+      notifyTransition(current, options);
+      state.plot.shift();
+      issued = void 0;
+      barrierReady = false;
+      walkingEdge = void 0;
+      index++;
+      return receipt;
+    }
     function tick(options) {
       sample();
       if (issued && state.plot[0] !== issued.step) reset();
@@ -465,6 +616,7 @@
     }
     return {
       tick,
+      settleTerminal,
       reset,
       cancel,
       pause,
@@ -478,6 +630,9 @@
         reissued: !!issued?.reissued
       }),
       transition: () => issued && isTransition(issued.step) ? issued.step.town ? "town" : "transport" : null,
+      // A prepared Town step can still be waiting on combat/loot/peers. Protect
+      // only a sent cast, including the gap before its native channel report.
+      townCasting: () => !!issued?.step.town && !!issued.sendVersion && !issued.error && !arrivedTransition(issued, position()),
       walkingEdge: () => walkingEdge?.to === state.plot[0] ? walkingEdge : void 0,
       remaining: () => state.plot.map((p) => ({ ...p }))
     };
@@ -502,7 +657,7 @@
     if (map?.event) throw Error(`Event ${map.event} requires the event joining workflow`);
     if (map?.spawns[0]) return { map: name, x: map.spawns[0][0], y: map.spawns[0][1] };
     const npc = host.find_npc(name);
-    if (npc) return { ...npc, y: npc.y + 15 };
+    if (npc) return { ...npc, y: npc.y + (name === "wbartender" ? 50 : 15) };
     const aliases = { upgrade: { map: "main", x: -204, y: -129 }, compound: { map: "main", x: -204, y: -129 }, exchange: { map: "main", x: -26, y: -432 }, scrolls: { map: "main", x: -465, y: -71 } };
     if (name === "potions") return potions(host.character.map);
     if (aliases[name]) return aliases[name];
@@ -594,6 +749,42 @@
     }
   }
 
+  // runtime/navigation/walking-interior.ts
+  function sameContext(from, to) {
+    return from.map === to.map && String(from.in ?? from.map) === String(to.in ?? to.map);
+  }
+  function eligible(ports, from, to) {
+    return !isTransition(from) && !isTransition(to) && sameContext(from, to) && !ports.walk(from, to) && ports.walk(from, from) && ports.walk(to, to);
+  }
+  function walkingInterior(ports, from, to) {
+    if (!eligible(ports, from, to)) return;
+    const candidates = [];
+    for (const dx of [-8, 0, 8]) for (const dy of [-8, 0, 8]) candidates.push({ ...to, x: to.x + dx, y: to.y + dy });
+    const bounded = { ...ports, walk: (a, b) => sameContext(from, a) && sameContext(from, b) && ports.walk(a, b) };
+    const connector2 = doorDetour(bounded, from, to, candidates);
+    if (!connector2) return;
+    let previous = from;
+    for (const point2 of [...connector2, to]) {
+      if (!bounded.walk(previous, point2)) return;
+      previous = point2;
+    }
+    return connector2;
+  }
+  function repairWalkingInteriors(ports, from, plot) {
+    const result = [];
+    let previous = from, repaired = 0;
+    for (const step of plot) {
+      const connector2 = step.map !== from.map && repaired < 3 ? walkingInterior(ports, previous, step) : void 0;
+      if (connector2) {
+        result.push(...connector2);
+        repaired++;
+      }
+      result.push(step);
+      previous = step;
+    }
+    return result;
+  }
+
   // runtime/navigation/door-approach.ts
   function approaches(ports, from, to) {
     const doors = (ports.game.maps[from.map]?.doors || []).filter((d) => d[4] === to.map && Number(d[5] || 0) === to.s).flatMap((d) => {
@@ -628,6 +819,12 @@
       }))
     );
   }
+  function transporterApproach(ports, from, to) {
+    const candidates = transporterPoints(ports, from, to).sort((a, b) => distance(from, a) - distance(from, b)).filter((point2) => ports.walk(point2, point2) && !stepIssue(ports, point2, to, true));
+    const landingId = ports.game.npcs.transporter?.places[from.map];
+    const landing = typeof landingId === "number" ? ports.game.maps[from.map]?.spawns[landingId] : void 0;
+    return candidates.find((point2) => ports.walk(from, point2) || !!landing && ports.walk({ map: from.map, x: landing[0], y: landing[1] }, point2)) || candidates[0];
+  }
   function connector(ports, from, to) {
     return approaches(ports, from, to).sort((a, b) => distance(from, a) - distance(from, b)).find((p) => ports.walk(from, p) && !stepIssue(ports, p, to, true));
   }
@@ -654,7 +851,7 @@
       result.push(step);
       previous = step;
     }
-    return result;
+    return repairWalkingInteriors(ports, from, result);
   }
 
   // runtime/characters/return-planner.ts
@@ -700,6 +897,68 @@
     return { ...selected, id: request.id };
   }
 
+  // runtime/characters/planning-schedule-metrics.ts
+  function createPlanningScheduleMetrics() {
+    const timing = () => ({ calls: 0, first: 0, last: 0, total: 0, min: Infinity, max: 0 });
+    const scheduler = timing(), plan = timing();
+    let ownedCallbacks = 0, blockedMoving = 0, blockedTransporting = 0, pausedCallbacks = 0;
+    function observe(sample) {
+      const at2 = performance.now();
+      if (sample.calls) {
+        const gap = Math.max(0, at2 - sample.last);
+        sample.total += gap;
+        sample.min = Math.min(sample.min, gap);
+        sample.max = Math.max(sample.max, gap);
+      } else sample.first = at2;
+      sample.last = at2;
+      sample.calls++;
+    }
+    function snapshot(sample) {
+      return {
+        calls: sample.calls,
+        elapsedMs: sample.calls ? sample.last - sample.first : 0,
+        intervals: { minMs: sample.calls > 1 ? sample.min : 0, maxMs: sample.max, meanMs: sample.calls > 1 ? sample.total / (sample.calls - 1) : 0 }
+      };
+    }
+    return {
+      scheduler(owner) {
+        observe(scheduler);
+        if (owner) ownedCallbacks++;
+      },
+      plan() {
+        observe(plan);
+      },
+      blockedMoving() {
+        blockedMoving++;
+      },
+      blockedTransporting() {
+        blockedTransporting++;
+      },
+      paused() {
+        pausedCallbacks++;
+      },
+      report: () => ({ scheduler: snapshot(scheduler), plan: snapshot(plan), ownedCallbacks, blockedMoving, blockedTransporting, pausedCallbacks })
+    };
+  }
+
+  // runtime/navigation/walking-endpoint.ts
+  var RADIUS = 150;
+  function sameContext2(from, ...points) {
+    const instance = String(from.in ?? from.map);
+    return points.every((p) => p.map === from.map && String(p.in ?? instance) === instance);
+  }
+  function eligible2(from, destination, previous, last) {
+    return !isTransition(previous) && !isTransition(last) && last.map === destination.map && last.x === destination.x && last.y === destination.y && sameContext2(from, destination, previous, last) && distance(previous, last) <= RADIUS;
+  }
+  function repairWalkingEndpoint(ports, from, destination, plot) {
+    const last = plot.at(-1), previous = plot.at(-2) || from;
+    if (!last || !eligible2(from, destination, previous, last) || ports.walk(previous, last)) return plot;
+    const bounded = { ...ports, walk: (a, b) => sameContext2(from, a, b) && distance(previous, a) <= RADIUS && distance(previous, b) <= RADIUS && ports.walk(a, b) };
+    const connector2 = doorDetour(bounded, previous, last, [last]);
+    if (!connector2) return plot;
+    return [...plot.slice(0, -1), ...connector2, last];
+  }
+
   // runtime/characters/movement.ts
   var failurePhases = /* @__PURE__ */ new Map([
     ["superseded", "Movement cancelled"],
@@ -734,7 +993,7 @@
     const planner = createNativePlanner(host, native);
     const state = { map: host.character.map, x: 0, y: 0, moving: false, searching: false, found: false, plot: [], use_town: true, try_exact_spot: false, edge: 20, on_done() {
     } };
-    let version = Number(host.parent.__partyClientVersion || host.G.version), fingerprint = geometryFingerprint(host.G);
+    let version = Number(host.parent.__partyClientVersion || host.G.version), fingerprint = cachedGeometryFingerprint(host.G);
     let report = movementDiagnostics(ports, host.character.name, version, fingerprint);
     const validation = {
       get game() {
@@ -765,6 +1024,10 @@
         return false;
       }
     }
+    const corrections = observeMovementCorrections(host, () => {
+      const j = journey, p = executor.progress(), destination = p.destination;
+      return !!j && current(j) && state.moving && state.found && p.phase === "walking" && destination?.map === host.character.map && String(destination.in ?? destination.map) === String(host.character.in ?? host.character.map);
+    }, () => executor.pause(), ports.now);
     function finish(done, failure, cause) {
       const reason = failure === void 0 ? void 0 : movementError(failure).message;
       cause = movementFailureCause(failure, cause);
@@ -785,12 +1048,16 @@
         reason,
         elapsedMs: ports.now() - j.started,
         failureContext: { code: done ? "arrived" : "route-failed", character: host.character.name, journeyId: j.id, planner: engine(j), base: { ...host.character.base }, ...j.options.owner, ...j.failureContext, ...cause, origin: position(), destination: point(state), firstIssue: j.firstIssue, relocation: movementRelocation(host.G, position(), state.use_town) },
+        nativeCorrections: corrections.report(),
+        terminalSettlement: j.terminalSettlement,
         searches: j.searches,
         retries: j.retries,
         plannerMs: j.plannerMs,
         requestMs: j.requestMs,
         walkingDistance: j.distance,
         transitions: j.transitions,
+        nativePlanning: planner.report(),
+        planningSchedule: j.scheduling?.report(),
         progress
       };
       ports.metrics?.(last);
@@ -827,6 +1094,7 @@
     function install(plot, nativeRoute) {
       if (!nativeRoute) plot = repairDoorApproaches(validation, position(), plot);
       plot = trimUncheckedFinal(finalApproach(plot, position(), state, journey?.options));
+      if (journey && sameJourneyInstance(journey, position())) plot = repairWalkingEndpoint(validation, position(), state, plot);
       const issue = validateRoute(validation, position(), state, plot, state.use_town, state.edge);
       if (issue) {
         if (nativeRoute) throw Error(`Native route rejected: ${issue.reason} between ${JSON.stringify(issue.from)} and ${JSON.stringify(issue.to)}`);
@@ -928,6 +1196,11 @@
       const plot = planner.tick(ports.now());
       if (plot) install(plot, true);
     }
+    function planFailure(j, result, from, destination) {
+      const verified = result.failure === "unreachable" && result.mode === "alclient" && result.id === j.id && result.version === version && result.fingerprint === fingerprint;
+      if (j.options.rejectUnreachableGoal && verified) finish(false, result.error);
+      else fallback(j, { reason: result.error, from, to: destination });
+    }
     function requestPlan(j) {
       if (j.pending) return;
       j.pending = true;
@@ -952,7 +1225,7 @@
         if (!current(j)) return;
         const result = value;
         if (result.error) {
-          fallback(j, { reason: result.error, from, to: destination });
+          planFailure(j, result, from, destination);
           return;
         }
         if (result.id !== j.id || result.version !== version || result.fingerprint !== fingerprint) throw Error("Planner response identity mismatch");
@@ -985,6 +1258,17 @@
       state.searching = false;
       if (++j.retries > 2) finish(false, "Character moved while planning");
     }
+    function planningBlocked(metrics) {
+      if (host.character.moving) {
+        metrics.blockedMoving();
+        return true;
+      }
+      if (host.is_transporting(host.character)) {
+        metrics.blockedTransporting();
+        return true;
+      }
+      return false;
+    }
     function planTick() {
       const j = journey;
       if (!j || state.found) return;
@@ -992,7 +1276,9 @@
         finish(false, "Navigation revision or runtime superseded this journey", { code: "superseded" });
         return;
       }
-      if (host.character.moving || host.is_transporting(host.character)) {
+      const scheduling = j.scheduling ??= createPlanningScheduleMetrics();
+      scheduling.plan();
+      if (planningBlocked(scheduling)) {
         j.settlingAt ??= ports.now();
         if (ports.now() - j.settlingAt > 5e3) finish(false, "Character did not settle before route planning");
         return;
@@ -1046,6 +1332,7 @@
       const next = state.plot[0], from = position();
       if (!j.options.repairSharedDrift || !next || isTransition(next) || !sameJourneyInstance(j, from)) return false;
       const reason = stepIssue(validation, from, next, state.use_town);
+      if (reason === "collisions detected" && rejoinForwardWalking(j, from)) return true;
       const join = localWalkingJoin(from, next);
       if (reason !== "collisions detected" || !join || !beginRepair(j, state.plot.slice(), { reason, from, to: next })) return false;
       j.repair.target = join.target;
@@ -1053,6 +1340,31 @@
       j.repair.instance = from.in ?? from.map;
       state.found = false;
       executor.cancel();
+      return true;
+    }
+    function rejoinForwardWalking(j, from) {
+      const edge = executor.walkingEdge();
+      let previous = edge?.from || state.plot[0];
+      let selected;
+      for (let index = edge ? 0 : 1; index < state.plot.length; index++) {
+        const next = state.plot[index];
+        if (isTransition(previous) || isTransition(next) || previous.map !== from.map || next.map !== from.map || previous.in !== void 0 && String(previous.in) !== String(from.in ?? from.map) || next.in !== void 0 && String(next.in) !== String(from.in ?? from.map)) break;
+        if (!validation.walk(previous, next)) break;
+        const dx = next.x - previous.x, dy = next.y - previous.y, length = dx * dx + dy * dy;
+        const along = length ? Math.max(0, Math.min(1, ((from.x - previous.x) * dx + (from.y - previous.y) * dy) / length)) : 0;
+        const target = { map: from.map, in: from.in, x: previous.x + dx * along, y: previous.y + dy * along };
+        const separation = distance(from, target);
+        if ((index > 0 || separation > 150) && (!selected || separation < selected.distance) && validation.walk(from, target) && validation.walk(target, next) && repairAllowed(j, target))
+          selected = { index, target, distance: separation };
+        previous = next;
+      }
+      if (!selected) return false;
+      const plot = [selected.target, ...state.plot.slice(selected.index)];
+      if (validateRoute(validation, from, state, plot, state.use_town, state.edge)) return false;
+      recordRepair(j, selected.target);
+      executor.cancel();
+      install(plot, true);
+      report(j.id, state, "Rejoined forward walking segment", j.firstIssue);
       return true;
     }
     function localWalkingJoin(from, next) {
@@ -1067,6 +1379,47 @@
     function sameJourneyInstance(j, from) {
       return from.map === j.context.map && String(from.in ?? from.map) === String(j.context.instance ?? j.context.map);
     }
+    function terminalOwner(j, owner) {
+      const stored = j.options.owner;
+      return !!stored && Object.keys(owner).length === Object.keys(stored).length && Object.entries(owner).every(([key2, value]) => stored[key2] === value);
+    }
+    function terminalContext(j) {
+      const c = host.character, context = ports.context();
+      return current(j) && !context.paused && !c.rip && Number(c.hp) > 0 && !!context.server && context.server === j.context.server;
+    }
+    function terminalGoal() {
+      const c = host.character;
+      return c.map === state.map && String(c.in ?? c.map) === String(state.in ?? state.map) && distance(position(), state) <= 1;
+    }
+    function settleTerminal(id, owner) {
+      const j = journey;
+      if (!j || j.id !== id || !state.moving || !state.found || !terminalContext(j) || !terminalOwner(j, owner) || !terminalGoal()) return false;
+      const receipt = executor.settleTerminal(j.options);
+      if (!receipt) return false;
+      j.terminalSettlement = {
+        ...receipt,
+        ...j.options.owner,
+        runtimeId: j.context.runtime,
+        server: j.context.server,
+        geometry: { version, fingerprint },
+        journeyId: j.id
+      };
+      finish(true);
+      return true;
+    }
+    function completeOwnedRoute(j) {
+      const p = position(), expectedInstance = state.in ?? (state.map === j.context.map ? j.context.instance : void 0);
+      if (p.map !== state.map || expectedInstance !== void 0 && String(p.in ?? p.map) !== String(expectedInstance)) {
+        finish(false, "Owned route completion map or instance changed");
+        return;
+      }
+      if (host.character.moving || host.is_transporting(host.character)) return;
+      if (distance(p, state) > state.edge) {
+        recover(j, Error("Owned route exhausted before destination arrival"));
+        return;
+      }
+      finish(true);
+    }
     function tick() {
       const j = journey;
       if (!j || !state.moving) return;
@@ -1075,6 +1428,7 @@
         return;
       }
       if (ports.context().paused) {
+        if (!state.found) (j.scheduling ??= createPlanningScheduleMetrics()).paused();
         j.settlingAt = void 0;
         executor.pause();
         return;
@@ -1084,7 +1438,7 @@
         return;
       }
       try {
-        if (executor.tick(j.options)) finish(true);
+        if (executor.tick(j.options)) completeOwnedRoute(j);
       } catch (error) {
         recover(j, error);
       }
@@ -1118,7 +1472,7 @@
       });
     }
     function refreshGeometry() {
-      const nextVersion = Number(host.parent.__partyClientVersion || host.G.version), nextFingerprint = geometryFingerprint(host.G);
+      const nextVersion = Number(host.parent.__partyClientVersion || host.G.version), nextFingerprint = cachedGeometryFingerprint(host.G);
       if (nextVersion === version && nextFingerprint === fingerprint) return;
       version = nextVersion;
       fingerprint = nextFingerprint;
@@ -1136,10 +1490,10 @@
       return native.stop(action, success);
     }
     function scheduler() {
-      if (!disposed) {
-        if (gate.owner) gate.owner.tick();
-        else tick();
-      }
+      if (disposed) return;
+      if (journey && state.moving && !state.found) (journey.scheduling ??= createPlanningScheduleMetrics()).scheduler(!!gate.owner);
+      if (gate.owner) gate.owner.tick();
+      else tick();
     }
     host.smart_move = move;
     host.stop = stop;
@@ -1161,6 +1515,11 @@
       state,
       move,
       stop,
+      transporterApproach(map, spawn) {
+        const target = validation.game.maps[map]?.spawns[spawn];
+        return target ? transporterApproach(validation, position(), { map, x: target[0], y: target[1], transport: true, s: spawn }) : void 0;
+      },
+      settleTerminal,
       cancel(reason, cause) {
         finish(false, reason, cause);
         return native.stop("smart");
@@ -1169,6 +1528,7 @@
       planTick,
       gate,
       transition: executor.transition,
+      townCasting: executor.townCasting,
       get identity() {
         return { version, fingerprint };
       },
@@ -1177,6 +1537,7 @@
       combatHandoff() {
         finish(false, "Combat handoff");
       },
+      nativePlanning: planner.report,
       report: () => journey ? {
         id: journey.id,
         owner: journey.options.owner,
@@ -1185,12 +1546,16 @@
         fingerprint,
         version,
         remaining: state.plot.length,
+        nativePlanning: planner.report(),
+        planningSchedule: journey.scheduling?.report(),
         elapsedMs: ports.now() - journey.started,
         plannerMs: journey.plannerMs,
         requestMs: journey.requestMs,
-        progress: executor.progress()
+        progress: executor.progress(),
+        nativeCorrections: corrections.report()
       } : null,
       dispose() {
+        corrections.dispose();
         finish(false, "Runtime replaced");
         disposed = true;
         gate.owner = null;
@@ -1224,7 +1589,33 @@
   function supported(sprite) {
     return sheets.has(sprite.stype) || directional.has(sprite.stype) || animated.has(sprite.stype) || layered.has(sprite.stype) || sprite.stype === "emote";
   }
+  var ending = /* @__PURE__ */ new Set(["skill", "progress", "dissipate", "brute", "fill"]);
+  function tintFrame(tint, start) {
+    const over = ending.has(String(tint.type)) && tint.end !== void 0 && start > tint.end;
+    if (over && tint.type === "fill") {
+      tint.type = "glow";
+      tint.on_end?.();
+    }
+    if (tint.type === "dissipate") {
+      if (!over && tint.i === 19) tint.mid = /* @__PURE__ */ new Date();
+      tint.i = Number(tint.i) + 1;
+    }
+    return over;
+  }
+  function headlessTints(game2) {
+    if (!game2.no_graphics || typeof game2.tint_logic !== "function" || typeof game2.delete_indices !== "function" || game2.tint_logic === game2.__partyHeadlessTints) return;
+    const remove = game2.delete_indices;
+    const logic = () => {
+      const tints = game2.tints;
+      if (!Array.isArray(tints)) return;
+      const start = /* @__PURE__ */ new Date(), ended = [];
+      for (let index = 0; index < tints.length; index++) if (tintFrame(tints[index], start)) ended.push(index);
+      remove(tints, ended);
+    };
+    game2.tint_logic = game2.__partyHeadlessTints = logic;
+  }
   function installGameRendering(game2) {
+    headlessTints(game2);
     if (typeof game2.set_texture !== "function" || game2.set_texture === game2.__partyTextureGuard) return;
     const original = game2.set_texture, reported = /* @__PURE__ */ new Set();
     const guarded = function(sprite, i, j) {
@@ -1252,16 +1643,16 @@
     return JSON.stringify(["name", "level", "p", "stat_type", "data", "rid", "b", "m", "l"].map((key2) => key2 === "level" ? Number(item?.level) || 0 : item?.[key2] ?? null));
   }
   function stackProtected(location, protection) {
-    return !!protection.error || location.pack === "items1" && location.slot >= 35 || !!location.item?.b || location.item?.name === "placeholder" || protection.locations.some((mark) => mark.pack === location.pack && (mark.slot === void 0 || mark.slot === location.slot)) || protection.items.some((item) => item.name === location.item?.name && (item.level || 0) === (location.item?.level || 0));
+    return !!protection.error || protection.staging !== false && location.pack === "items1" && location.slot >= 35 || !!location.item?.b || !!location.item?.l || location.item?.name === "placeholder" || protection.locations.some((mark) => mark.pack === location.pack && (mark.slot === void 0 || mark.slot === location.slot)) || protection.items.some((item) => item.name === location.item?.name && (item.level || 0) === (location.item?.level || 0));
   }
   function stackLocations(bank, protection) {
     return Object.keys(bank).filter((pack) => /^items\d+$/.test(pack) && Array.isArray(bank[pack])).sort((a, b) => Number(a.slice(5)) - Number(b.slice(5))).flatMap((pack) => Array.from({ length: 42 }, (_, slot) => ({ pack, slot, item: bank[pack][slot] }))).filter((location) => !stackProtected(location, protection));
   }
-  function stackDepositPlan(item, limit, locations) {
+  function stackDepositPlan(item, limit, locations, compatible = (a, b) => stackIdentity(a) === stackIdentity(b) && !!a.v === !!b.v && !!a.acl === !!b.acl) {
     let remaining = stackQuantity(item);
     const moves = [];
-    const compatible = locations.filter((location) => location.item && limit > 1 && stackIdentity(location.item) === stackIdentity(item) && stackQuantity(location.item) < limit);
-    for (const location of [...compatible, ...locations.filter((location2) => !location2.item)]) {
+    const partials = locations.filter((location) => location.item && limit > 1 && compatible(location.item, item) && stackQuantity(location.item) < limit);
+    for (const location of [...partials, ...locations.filter((location2) => !location2.item)]) {
       const quantity = Math.min(remaining, Math.max(0, limit - stackQuantity(location.item)));
       if (quantity) moves.push({ ...location, quantity });
       remaining -= quantity;
@@ -1269,13 +1660,13 @@
     }
     return { moves, remaining };
   }
-  function nextStackMerge(locations, limitOf) {
+  function nextStackMerge(locations, limitOf, compatible = (a, b) => stackIdentity(a) === stackIdentity(b) && !!a.v === !!b.v && !!a.acl === !!b.acl) {
     for (let a = 0; a < locations.length; a++) {
       const target = locations[a], limit = target.item ? limitOf(target.item) : 1;
       if (!target.item || limit <= stackQuantity(target.item)) continue;
       for (let b = locations.length - 1; b > a; b--) {
         const source = locations[b];
-        if (source.item && stackIdentity(source.item) === stackIdentity(target.item))
+        if (source.item && compatible(target.item, source.item))
           return { source, target, quantity: Math.min(stackQuantity(source.item), limit - stackQuantity(target.item)) };
       }
     }
@@ -1422,14 +1813,14 @@
       while (p.items()[slot]) {
         const item = copy(p.items()[slot]), limit = p.limit(item);
         const available = await locations();
-        const plan = stackDepositPlan(item, limit, available);
+        const plan = stackDepositPlan(item, limit, available, p.compatible);
         const target = plan.moves.find((move) => move.item);
         if (!target) break;
         await travel(p.floor(target.pack));
         if (!equal(at2(origin(target)), target.item) || !equal(p.items()[slot], item))
           throw Error("Bank stack changed during travel; retry deposit");
         const pack = p.bank()[target.pack];
-        const safe = pack.every((entry, index) => !entry || stackIdentity(entry) !== stackIdentity(item) || available.some((l) => l.pack === target.pack && l.slot === index));
+        const safe = pack.every((entry, index) => !entry || !(p.compatible ? p.compatible(entry, item) : stackIdentity(entry) === stackIdentity(item)) || available.some((l) => l.pack === target.pack && l.slot === index));
         if (target.quantity === stackQuantity(item) && safe) {
           await permitted(target);
           await operation(() => p.store(slot, target.pack), [
@@ -1446,7 +1837,7 @@
       const initialFloor = p.map();
       let moved = 0, deferred = false;
       for (; ; ) {
-        const plan = nextStackMerge(await locations(), (item) => p.limit(item));
+        const plan = nextStackMerge(await locations(), (item) => p.limit(item), p.compatible);
         if (!plan) break;
         const { source, target, quantity } = plan;
         if (source.pack === target.pack && quantity === stackQuantity(source.item)) {
@@ -1473,6 +1864,30 @@
       await travel(initialFloor);
       return { moved, deferred };
     }
+    async function mergeInventory(to, from, target, source, quantity) {
+      target = { ...target };
+      source = { ...source };
+      await recover();
+      if (!equal(p.items()[to], target) || !equal(p.items()[from], source) || to === from || stackIdentity(target) !== stackIdentity(source) || target.l || source.l || target.b || source.b || !!target.v !== !!source.v || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > stackQuantity(source) || stackQuantity(target) + quantity > p.limit(target))
+        throw Error("Inventory stack changed before merge");
+      let chunk = from;
+      if (quantity < stackQuantity(source)) {
+        chunk = empty()[0];
+        if (chunk === void 0) throw Error("Inventory stacking needs a free split buffer");
+        remember([{ slot: chunk, identity: stackIdentity(source), source: from }]);
+        await operation(() => p.split(from, quantity), [
+          { inventory: from, item: { ...source, q: stackQuantity(source) - quantity } },
+          { inventory: chunk, item: { ...source, q: quantity } }
+        ]);
+      }
+      if (!equal(p.items()[to], target) || !equal(p.items()[chunk], { ...source, q: quantity }))
+        throw Error("Inventory stack changed during split; recovery pending");
+      await operation(() => p.swap(to, chunk), [
+        { inventory: to, item: { ...target, q: stackQuantity(target) + quantity } },
+        { inventory: chunk, item: null }
+      ]);
+      await recover();
+    }
     let flight = Promise.resolve();
     function serial(run) {
       const next = flight.then(run, run);
@@ -1483,6 +1898,7 @@
     return {
       fill: (slot) => serial(() => fill(slot)),
       compact: () => serial(compact),
+      mergeInventory: (to, from, target, source, quantity) => serial(() => mergeInventory(to, from, target, source, quantity)),
       recover: () => serial(recover),
       locations,
       pending: () => !!p.read()

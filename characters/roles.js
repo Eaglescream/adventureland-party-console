@@ -54,6 +54,7 @@
   function canStomp() {
     const skill = G.skills.stomp;
     if (!basherEquipped() || !skill) return false;
+    if (sharedRoutine.graveyardAreaAttackAllowed?.(Number(skill.range) || 400) === false) return false;
     return character.max_mp > 0 && character.mp / character.max_mp >= 0.25 && character.mp >= (skill.mp ?? 0) && !is_on_cooldown("stomp") && can_use("stomp");
   }
   function nearbyTargets(target) {
@@ -121,6 +122,7 @@
       return partyTarget();
     },
     beforeAttack: async function(target) {
+      if (await sharedRoutine.skillOffense?.(target)) return true;
       if (sharedRoutine.frankyCombatActive?.()) return false;
       if (target.mtype === "porcupine" && mayTaunt(target)) {
         await taunt(target);
@@ -199,7 +201,8 @@
     let requestedAt = -Infinity, requests = 0;
     function tick(sample) {
       const now = ports.now();
-      if (!sample.enabled || !sample.target) {
+      const target = sample.target || sample.retainedTarget;
+      if (!sample.enabled || !target) {
         stalledAt = null;
         return;
       }
@@ -213,7 +216,7 @@
       if (!ports.request()) return;
       ports.report({
         at: now,
-        target: sample.target,
+        target,
         requests: ++requests,
         reason: "no accepted basic attack for five seconds; requested full entity snapshot"
       });
@@ -476,7 +479,7 @@
         diagnostic.reason = reason;
       }
     }
-    function distance2(sample, now) {
+    function distance3(sample, now) {
       if (!sample) return null;
       if (!diagnostic?.active) return null;
       if (sample.targetId !== diagnostic.sample.targetId || sample.map !== diagnostic.sample.map) return null;
@@ -486,14 +489,14 @@
     }
     return {
       reset,
-      distance: distance2,
+      distance: distance3,
       select(sample, now) {
         if (diagnostic && (sample?.targetId !== diagnostic.sample.targetId || sample?.map !== diagnostic.sample.map)) reset();
-        distance2(sample, now);
+        distance3(sample, now);
       },
       diagnostic: () => diagnostic,
       blocked(sample, now) {
-        const corrected = distance2(sample, now);
+        const corrected = distance3(sample, now);
         return corrected !== null && (now < retryAt || corrected > sample.range);
       },
       reject(sample, rejection, now) {
@@ -579,6 +582,11 @@
       return !!target && !!ports.passing?.(target);
     }
     function permitted(target) {
+      const eligible = ports.passing?.(target) ? sharedRoutine.allowsPassingTarget(target) : sharedRoutine.allowsTarget(target);
+      if (!eligible) {
+        ports.state().skippedAttack = "target no longer eligible";
+        return false;
+      }
       if (ports.equipmentBusy?.()) {
         ports.state().skippedAttack = "weapon equipment change in progress";
         return false;
@@ -642,10 +650,12 @@
           cancelSlots();
           return;
         }
-        const action = attempt.passing ? null : sharedRoutine.queueEvidence?.(target, "pending");
+        const publishAfterSend = !attempt.passing && sharedRoutine.independentPullActive?.(target);
+        let action = attempt.passing || publishAfterSend ? null : sharedRoutine.queueEvidence?.(target, "pending");
         try {
           sharedRoutine.noteCombatHandoff?.("attempt", target.id, { cooldownReadyAt: clock(), frequency: Number(character.frequency), timerLatenessMs: lastTimerLatenessMs });
-          Promise.resolve(attack(target)).then(() => {
+          const response = attack(target);
+          Promise.resolve(response).then(() => {
             if (flight !== attempt || attempt.epoch !== ports.epoch() || !ports.active() || attempt.success) return;
             attempt.success = true;
             cancelSlots();
@@ -673,6 +683,13 @@
             attempt.pending--;
             if (flight === attempt && attempt.slotsDone && !attempt.pending) finish();
           });
+          if (publishAfterSend) {
+            try {
+              action = sharedRoutine.queueEvidence?.(target, "pending");
+            } catch (error) {
+              ports.report(error);
+            }
+          }
         } catch (error) {
           if (action) sharedRoutine.queueEvidence?.(target, "rejected", action);
           attempt.pending--;
@@ -781,6 +798,9 @@
       },
       hasStarted(targetId) {
         return flight?.targetId === targetId || lastSuccessfulTarget === targetId;
+      },
+      engagedTargetId() {
+        return flight?.targetId || lastSuccessfulTarget || null;
       },
       reset() {
         cancelSlots();
@@ -942,6 +962,13 @@
     if (c === "warrior") return (w.context.leader === w.actor.name ? availableCost("taunt") : 0) + Math.max(availableCost("stomp"), availableCost("hardshell"));
     return w.actor.max_mp * 0.2;
   }
+  function unrestrictedCleave(w, d) {
+    if (d.skill !== "cleave" || d.targets.length < 2) return false;
+    if (w.context.mode === "event" && w.context.event === "franky") return true;
+    const party = new Set(w.context.allies.map((a) => a.name));
+    party.add(w.actor.name);
+    return (w.context.mode === "grouped" || w.context.mode === "event") && w.context.monsters.filter((t) => !t.dead && t.hp > 0 && !!t.target && party.has(t.target)).length >= 2;
+  }
   function targetBlock(w, d) {
     const s = w.skills[d.skill];
     for (const target of d.targets) {
@@ -977,7 +1004,7 @@
   function manaBlock(w, d, pending) {
     const remaining = w.actor.mp - pending - cost(w, d.skill);
     if (remaining < 0) return "insufficient MP";
-    if (d.category !== "survival" && remaining < reserve(w)) return "survival MP reserved";
+    if (d.category !== "survival" && !unrestrictedCleave(w, d) && remaining < reserve(w)) return "survival MP reserved";
     return null;
   }
 
@@ -1016,6 +1043,12 @@
     return owner?.name === w.actor.name && !target.s?.marked && remaining >= damage(w, "attack", target) * Math.max(1, w.actor.frequency) * 3;
   }
   function damageChoices(w, target) {
+    if (w.actor.ctype === "warrior") {
+      const targets = w.context.monsters.filter((t) => !t.dead && !t.rip && t.hp > 0 && w.range(t, "cleave"));
+      const cleave = decision("cleave", targets);
+      if (targets.length < 2 || w.context.mode !== "scatter" && !unrestrictedCleave(w, cleave)) return [];
+      return blocked(w, cleave) ? [] : [cleave];
+    }
     const classes = {
       ranger: ["huntersmark", "supershot"],
       rogue: ["mentalburst", "quickstab", "quickpunch"],
@@ -1152,7 +1185,7 @@
       if (pending.has(family(w, d.skill)) || (failures.get(d.skill) || 0) > w.now) return false;
       const cap = Math.max(0, ...Object.keys(w.skills).map((id) => id).filter((id) => unlocked(w, id) && cost(w, id) <= w.actor.mp - reserve(w)).map((id) => cost(w, id)));
       const credit = budget.observe(w.now, w.actor.mp, w.actor.mp - reserve(w), cap);
-      if (d.category === "damage" && w.context.mode !== "event" && credit < cost(w, d.skill)) {
+      if (d.category === "damage" && !unrestrictedCleave(w, d) && w.context.mode !== "event" && credit < cost(w, d.skill)) {
         report(w, d, "skipped", "sustained farming MP budget");
         return false;
       }
@@ -1185,11 +1218,16 @@
       const token = { epoch, cost: amount, until: w.now + 2500 };
       pending.set(id, token);
       if (d.category === "damage") budget.debit(amount);
-      const actions = d.targets.map((t) => w.skills[d.skill]?.hostile ? ports.evidence(t, "pending") : null);
+      const publishAfterCast = !!ports.publishAfterCast?.(d);
+      let actions = publishAfterCast ? [] : d.targets.map((t) => w.skills[d.skill]?.hostile ? ports.evidence(t, "pending") : null);
       report(w, d, "selected");
       let timeout;
       try {
-        const result = await Promise.race([ports.cast(d), new Promise((_, reject) => {
+        const casting = ports.cast(d);
+        void Promise.resolve(casting).catch(() => {
+        });
+        if (publishAfterCast) actions = d.targets.map((t) => w.skills[d.skill]?.hostile ? ports.evidence(t, "pending") : null);
+        const result = await Promise.race([casting, new Promise((_, reject) => {
           timeout = setTimeout(() => reject(new Error("skill acknowledgement timeout")), 2500);
         })]);
         if (epoch !== token.epoch || stopped) return false;
@@ -1208,8 +1246,7 @@
         if (pending.get(id) === token) pending.delete(id);
       }
     }
-    async function first(choices) {
-      const w = world();
+    async function first(choices, w) {
       const d = choices.find((d2) => affordable(w, d2));
       return d ? execute(d) : false;
     }
@@ -1225,15 +1262,15 @@
       support() {
         const w = world();
         const choices = w.actor.ctype === "paladin" ? paladinSupport(w) : w.actor.ctype === "rogue" ? rogueSupport(w) : combatBuffSupport(w);
-        return first(choices.filter((d) => d.skill !== "paladin_aura" || w.now - auraAt >= 1e4 && d.argument !== auraState));
+        return first(choices.filter((d) => d.skill !== "paladin_aura" || w.now - auraAt >= 1e4 && d.argument !== auraState), w);
       },
       offense(target) {
         const w = world();
-        return first(damageChoices(w, target));
+        return first(damageChoices(w, target), w);
       },
       attack(target) {
         const w = world();
-        if (w.context.mode === "blocked" || !["ranger", "rogue"].includes(w.actor.ctype)) return null;
+        if (!["ranger", "rogue"].includes(w.actor.ctype) || w.context.mode === "blocked") return null;
         const opening = opener(w, target);
         if (opening && affordable(w, opening)) {
           openerPending = true;
@@ -1272,9 +1309,9 @@
     }
     return {
       action(data) {
+        if (!usable(data)) return;
         const w = world();
         prune(w.now);
-        if (!usable(data)) return;
         if (!w.context.allies.some((a) => a.name === data.attacker || a.id === data.attacker)) return;
         const target = w.context.monsters.find((t) => t.id === data.target);
         if (!target) return;
@@ -1309,19 +1346,25 @@
     const projectiles = createProjectileTracker(world);
     function world() {
       const actor = { ...character, damage_type: effectiveAttackDamageType(character, typeof G === "undefined" ? void 0 : G) };
-      const context = shared.combatContext?.() || {
-        leader: "",
-        allies: [],
-        monsters: [],
-        mode: "blocked",
-        event: null,
-        observedAt: 0
+      let context;
+      const build = () => {
+        const built = shared.combatContext?.() || {
+          leader: "",
+          allies: [],
+          monsters: [],
+          mode: "blocked",
+          event: null,
+          observedAt: 0
+        };
+        if (host.is_disabled?.(actor)) built.mode = "blocked";
+        return built;
       };
-      if (host.is_disabled?.(actor)) context.mode = "blocked";
       const skills = G.skills;
       const result = {
         actor,
-        context,
+        get context() {
+          return context ??= build();
+        },
         skills,
         now: Date.now(),
         item: (name) => G.items[name],
@@ -1329,7 +1372,7 @@
         cooldown: (id) => id === "invis" && !!shared.merchantVisibilityActive?.() || Number(host.next_skill?.[id]) > Date.now(),
         damageMultiplier: host.damage_multiplier || mitigation2,
         incoming: (t) => projectiles.incoming(t.id, Date.now()),
-        range: (t, id) => skillRange(actor, t, skills[id]),
+        range: (t, id) => skillRange(actor, t, skills[id], id),
         allowed: (t, id) => authorized(result, t, id)
       };
       return result;
@@ -1344,7 +1387,7 @@
       return w.actor.hp - 2 * incomingDps({ ...w, context: added }, w.actor) > w.actor.max_hp * 0.3;
     }
     function targetAuthorized(t, id) {
-      return !!shared.skillTargetAllowed?.(t) && shared.rareAttackAllowed?.(t, id) !== false;
+      return !!shared.skillTargetAllowed?.(t, id) && shared.rareAttackAllowed?.(t, id) !== false;
     }
     const returnExcluded = /* @__PURE__ */ new Set(["taunt", "agitate", "charge", "dash", "blink", "scare", "stomp", "cleave", "fanofknives"]);
     function returnTargetBlocked(t, id) {
@@ -1355,20 +1398,24 @@
       if (returnExcluded.has(d.skill)) return true;
       return !!world().skills[d.skill]?.hostile && d.targets.some((t) => !shared.returnAttacker?.(t));
     }
-    const frankyExcluded = /* @__PURE__ */ new Set(["agitate", "charge", "dash", "blink", "scare", "stomp", "cleave", "fanofknives"]);
+    const frankyExcluded = /* @__PURE__ */ new Set(["agitate", "charge", "dash", "blink", "scare", "stomp", "fanofknives"]);
     function frankySkillBlocked(id, targets) {
       if (!shared.frankyCombatActive?.()) return false;
-      return frankyExcluded.has(id) || !!world().skills[id]?.hostile && targets.some((t) => t.type !== "monster" || t.mtype !== "franky" || !shared.skillTargetAllowed?.(t));
+      return frankyExcluded.has(id) || !!world().skills[id]?.hostile && targets.some((t) => t.type !== "monster" || id !== "cleave" && t.mtype !== "franky" && !(t.mtype === "mummy" && t.target === character.name) || !shared.skillTargetAllowed?.(t, id));
     }
     function castSkill(d) {
-      if (frankySkillBlocked(d.skill, d.targets)) return Promise.reject(new Error("Skill conflicts with Franky-only combat"));
+      if (frankySkillBlocked(d.skill, d.targets)) return Promise.reject(new Error("Skill conflicts with Franky combat policy"));
       if (returnCastBlocked(d)) return Promise.reject(new Error("Skill conflicts with return movement or attacker-only policy"));
-      const argument = d.argument ?? (d.targets.length > 1 || world().skills[d.skill]?.multi ? d.targets.map((t) => t.id) : d.targets[0]?.id || d.targets[0]?.name);
+      const argument = d.skill === "cleave" ? void 0 : d.argument ?? (d.targets.length > 1 || world().skills[d.skill]?.multi ? d.targets.map((t) => t.id) : d.targets[0]?.id || d.targets[0]?.name);
       return host.use_skill(d.skill, argument);
     }
     const engine = createSkillEngine({
       world,
       cast: castSkill,
+      publishAfterCast: (d) => {
+        const skills = G.skills;
+        return !!skills[d.skill]?.hostile && d.targets.length > 0 && d.targets.every((t) => shared.independentPullActive?.(t));
+      },
       evidence: (t, state, action2) => shared.queueEvidence?.(t, state, action2) || null,
       diagnostic: (d) => {
         if (root.partyCombatState) root.partyCombatState.skill = d;
@@ -1399,12 +1446,180 @@
       }
     };
   }
-  function skillRange(actor, target, s) {
+  function skillRange(actor, target, s, id) {
     if (!s) return false;
     const base = s.use_range ? actor.range : s.range || actor.range;
     const range = base * (s.range_multiplier || 1) + (s.range_bonus || 0);
     const distanceTo = typeof distance === "function" ? distance(actor, target) : Math.hypot(actor.x - target.x, actor.y - target.y);
-    return distanceTo <= range;
+    return id === "cleave" ? distanceTo < range : distanceTo <= range;
+  }
+
+  // runtime/combat/interception.ts
+  function copyPrediction(value) {
+    return value ? { ...value, target: { ...value.target }, destination: { ...value.destination }, own: { ...value.own } } : void 0;
+  }
+  function interceptionTime(dx, dy, speed, reach, motion) {
+    const a = motion.vx * motion.vx + motion.vy * motion.vy - speed * speed;
+    const b = 2 * (dx * motion.vx + dy * motion.vy - speed * reach), c = dx * dx + dy * dy - reach * reach;
+    if (c <= 0) return 0;
+    if (Math.abs(a) < 1e-8) return b < 0 ? -c / b : Infinity;
+    const discriminant = b * b - 4 * a * c;
+    if (discriminant < 0) return Infinity;
+    const root = Math.sqrt(discriminant), times = [(-b - root) / (2 * a), (-b + root) / (2 * a)].filter((t) => t >= 0);
+    return times.length ? Math.min(...times) : Infinity;
+  }
+  function predictCombatIntercept(self, speed, target, reach, motion) {
+    const current = { x: target.x, y: target.y };
+    if (!motion || ![self.x, self.y, target.x, target.y, speed, reach, motion.vx, motion.vy, motion.duration].every(Number.isFinite)) return current;
+    if (speed <= 0 || reach < 0 || motion.duration <= 0 || Math.hypot(motion.vx, motion.vy) <= 0) return current;
+    const time = Math.min(2, motion.duration, interceptionTime(target.x - self.x, target.y - self.y, speed, reach, motion));
+    return { x: target.x + motion.vx * time, y: target.y + motion.vy * time };
+  }
+
+  // runtime/combat/independent-approach-client.ts
+  function createIndependentApproachClient(p) {
+    let completedKey = null;
+    let current = null, serial = 0;
+    function retire() {
+      const old = current;
+      current = null;
+      if (old && p.owned(old.id)) p.cancel(old.id);
+    }
+    function stop() {
+      completedKey = null;
+      retire();
+    }
+    function launch(c) {
+      c.goal = p.goal(c.point, c.radius);
+      c.arrived = false;
+      c.ready = false;
+      c.failed = false;
+      c.issuedAt = p.now();
+      if (!c.goal) {
+        c.failed = true;
+        return;
+      }
+      c.pending = true;
+      c.direct = p.clear(c.goal);
+      p.position(c.id, c.target, c.radius, c.goal, "routing");
+      const issued = c.id;
+      const settled = (arrived) => {
+        if (current !== c || c.id !== issued || !c.pending) return;
+        c.pending = false;
+        c.arrived = arrived;
+        c.failed = !arrived;
+        tick();
+      };
+      try {
+        void p.start(c.goal, c.id, c.direct).then(() => settled(true), () => settled(false));
+      } catch {
+        if (current === c && c.id === issued) {
+          c.pending = false;
+          c.failed = true;
+        }
+      }
+    }
+    function retireSuperseded(ctx) {
+      if (current && (current.key !== ctx.key || current.target !== ctx.target)) stop();
+    }
+    function issue(c, ctx) {
+      if (p.owned(c.id)) p.cancel(c.id);
+      c.point = { ...ctx.point };
+      c.prediction = copyPrediction(ctx.prediction);
+      c.id = "combat-approach:" + ++serial;
+      launch(c);
+    }
+    function mayIssue(c) {
+      return p.now() - c.issuedAt >= 250;
+    }
+    function followTarget(c, ctx) {
+      if (c.pending && !c.direct) return false;
+      if (!c.pending && c.level < 8 && c.radius > 1) return false;
+      if (Math.hypot(c.point.x - ctx.point.x, c.point.y - ctx.point.y) <= 12 || !mayIssue(c)) return false;
+      issue(c, ctx);
+      return true;
+    }
+    function advance(c, ctx) {
+      if (c.pending || !c.arrived && !c.failed) return true;
+      if (c.level >= 8 || c.radius <= 1) {
+        p.position(c.id, c.target, c.radius, c.goal, "unreachable");
+        return false;
+      }
+      if (!mayIssue(c)) return true;
+      c.level++;
+      c.radius = Math.max(1, c.radius / 2);
+      issue(c, ctx);
+      return true;
+    }
+    function makeCurrent(ctx) {
+      return { prediction: copyPrediction(ctx.prediction), key: ctx.key, target: ctx.target, point: { ...ctx.point }, radius: Math.max(1, ctx.radius), level: 0, id: "combat-approach:" + ++serial, goal: null, pending: false, arrived: false, failed: false, ready: false, direct: false, issuedAt: -Infinity };
+    }
+    function waitReady(ctx) {
+      if (ctx.committed) {
+        completedKey = ctx.key;
+        retire();
+        return false;
+      }
+      if (current?.pending && p.owned(current.id) && p.buffered?.() === false) {
+        p.position(current.id, current.target, current.radius, current.goal, "buffering");
+        return true;
+      }
+      if (!current) current = makeCurrent(ctx);
+      if (p.owned(current.id)) p.cancel(current.id);
+      current.pending = false;
+      current.failed = false;
+      current.arrived = true;
+      current.ready = true;
+      p.position(current.id, current.target, current.radius, current.goal, "ready");
+      return true;
+    }
+    function readiness() {
+      const ctx = p.context();
+      if (!ctx?.allowed || !ctx.selection) return;
+      const matching = !current || current.key === ctx.key && current.target === ctx.target, ready = matching && p.ready();
+      return { selection: ctx.selection, target: ctx.target, at: p.now(), ready, confirmation: ready ? ctx.confirmation : void 0 };
+    }
+    function resumeReady(c, ctx) {
+      if (c.goal && !c.direct) {
+        c.radius = Math.max(1, c.radius / 2);
+        c.level = Math.min(8, c.level + 1);
+      }
+      issue(c, ctx);
+    }
+    function route(c, ctx) {
+      if (c.pending && !p.owned(c.id)) {
+        stop();
+        return false;
+      }
+      if (c.ready) {
+        if (mayIssue(c)) resumeReady(c, ctx);
+        else return true;
+      }
+      if (!followTarget(c, ctx) && !advance(c, ctx)) return true;
+      p.position(c.id, c.target, c.radius, c.goal, c.pending ? "routing" : "planning");
+      return true;
+    }
+    function tick() {
+      const ctx = p.context();
+      if (!ctx) {
+        stop();
+        return false;
+      }
+      if (completedKey !== ctx.key) completedKey = null;
+      if (!ctx.allowed) {
+        retire();
+        return false;
+      }
+      if (completedKey === ctx.key) return false;
+      retireSuperseded(ctx);
+      if (p.ready()) return waitReady(ctx);
+      if (!current) {
+        current = makeCurrent(ctx);
+        launch(current);
+      }
+      return route(current, ctx);
+    }
+    return { tick, movement: tick, stop, readiness, intercept: predictCombatIntercept, report: () => current ? { id: current.id, key: current.key, target: current.target, point: { ...current.point }, issuedAt: current.issuedAt, prediction: copyPrediction(current.prediction), radius: current.radius, level: current.level, direct: current.direct, pending: current.pending, goal: current.goal, phase: current.ready ? "ready" : !current.pending && (current.level >= 8 || current.radius <= 1) ? "unreachable" : "routing" } : null };
   }
 
   // runtime/combat/lost-target.ts
@@ -1473,7 +1688,7 @@
         ...snapshot,
         target: successor,
         selection: grant.selection,
-        committed: true,
+        committed: !snapshot.independentApproach,
         pursuit: void 0,
         formationRecovery: void 0,
         queue: [successor, ...snapshot.queue.filter((t) => t.id !== id && t.id !== successor.id)],
@@ -1499,14 +1714,51 @@
 
   // runtime/combat/recovery-route.ts
   function recoveryRoute(origin, destination, clear) {
-    const start = { x: origin.x, y: origin.y }, goal = { x: destination.x, y: destination.y };
-    const open = [{ ...start, cost: 0, rank: 0 }], costs = /* @__PURE__ */ new Map();
-    let expanded = 0, finished = false;
-    let spacing = 16;
+    const start = { x: origin.x, y: origin.y }, goals = Array.isArray(destination) ? destination : [destination];
+    const open = [], costs = /* @__PURE__ */ new Map();
+    let expanded = 0, finished = false, spacing = 16;
+    const distance3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const key = (p) => `${Math.round((p.x - start.x) / spacing)},${Math.round((p.y - start.y) / spacing)}`;
-    const distance2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    costs.set(key(start), 0);
-    function path(node) {
+    const heuristic = (p) => {
+      let best = Infinity;
+      for (const goal of goals) best = Math.min(best, distance3(p, goal));
+      return best;
+    };
+    const limit = Math.max(...goals.map((g) => distance3(start, g)), 0) + 768;
+    function push(n) {
+      let i = open.length;
+      open.push(n);
+      while (i) {
+        const parent2 = i - 1 >> 1;
+        if (open[parent2].rank <= n.rank) break;
+        open[i] = open[parent2];
+        i = parent2;
+      }
+      open[i] = n;
+    }
+    function pop() {
+      const first = open[0], last = open.pop();
+      if (open.length) {
+        let i = 0;
+        while (i * 2 + 1 < open.length) {
+          let child = i * 2 + 1;
+          if (child + 1 < open.length && open[child + 1].rank < open[child].rank) child++;
+          if (open[child].rank >= last.rank) break;
+          open[i] = open[child];
+          i = child;
+        }
+        open[i] = last;
+      }
+      return first;
+    }
+    function reset() {
+      expanded = 0;
+      open.length = 0;
+      costs.clear();
+      costs.set(key(start), 0);
+      push({ ...start, cost: 0, rank: heuristic(start) });
+    }
+    function path(node, goal) {
       const result = [goal];
       let n = node;
       while (n?.parent) {
@@ -1515,34 +1767,31 @@
       }
       return result;
     }
-    function neighbors(current) {
-      for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) {
-        if (!x && !y) continue;
-        const next = { x: current.x + x * spacing, y: current.y + y * spacing }, cost2 = current.cost + distance2(current, next);
-        if (cost2 >= (costs.get(key(next)) ?? Infinity) || distance2(start, next) > distance2(start, goal) + 384 || !clear(current, next)) continue;
-        costs.set(key(next), cost2);
-        open.push({ ...next, cost: cost2, rank: cost2 + distance2(next, goal), parent: current });
-      }
-    }
+    reset();
     return { tick() {
-      if (finished) return null;
-      for (let i = 0; i < 128 && open.length && expanded < 8192; i++, expanded++) {
-        open.sort((a, b) => b.rank - a.rank);
-        const current = open.pop();
-        if (clear(current, goal)) {
+      if (finished || !goals.length) return null;
+      const deadline = performance.now() + 4;
+      for (let i = 0; i < 512 && open.length && expanded < 16384 && performance.now() < deadline; i++) {
+        const current = pop();
+        if (current.cost > (costs.get(key(current)) ?? Infinity)) continue;
+        expanded++;
+        const nearby = goals.filter((goal) => !current.parent || distance3(current, goal) <= spacing * Math.SQRT2);
+        for (const goal of nearby.sort((a, b) => distance3(current, a) - distance3(current, b))) if (clear(current, goal)) {
           finished = true;
-          return path(current);
+          return path(current, goal);
         }
-        neighbors(current);
+        for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) {
+          if (!x && !y) continue;
+          const next = { x: current.x + x * spacing, y: current.y + y * spacing }, cost2 = current.cost + distance3(current, next);
+          if (cost2 >= (costs.get(key(next)) ?? Infinity) || distance3(start, next) > limit || !clear(current, next)) continue;
+          costs.set(key(next), cost2);
+          push({ ...next, cost: cost2, rank: cost2 + heuristic(next), parent: current });
+        }
       }
-      if (!open.length || expanded >= 8192) {
+      if (!open.length || expanded >= 16384) {
         if (spacing === 16) {
           spacing = 8;
-          expanded = 0;
-          open.length = 0;
-          costs.clear();
-          costs.set(key(start), 0);
-          open.push({ ...start, cost: 0, rank: 0 });
+          reset();
           return;
         }
         finished = true;
@@ -1550,12 +1799,54 @@
       }
     } };
   }
+  function createCombatApproachRoute() {
+    let liveClear = () => false;
+    let selected;
+    return { next(key, self, goals, clear) {
+      liveClear = clear;
+      if (selected?.key !== key || selected.failedAt !== void 0 && Date.now() - selected.failedAt >= 1e3 || selected.path?.length === 0 && selected.endpoint && distance2(self, selected.endpoint) >= 6)
+        selected = { key, search: recoveryRoute(self, goals, (a, b) => liveClear(a, b)) };
+      if (!selected.path) {
+        const result = selected.search.tick();
+        if (result === null) {
+          selected.failedAt ??= Date.now();
+          return;
+        }
+        if (!result) return;
+        selected.path = result;
+        selected.endpoint = result.at(-1);
+      }
+      while (selected.path.length && distance2(self, selected.path[0]) < 6) selected.path.shift();
+      if (!selected.path.length) return;
+      let next, index = 0;
+      for (let i = 0; i < selected.path.length; i++) {
+        const point = selected.path[i];
+        if (!clear(self, point)) break;
+        next = point;
+        index = i;
+      }
+      if (next && index) selected.path.splice(0, index);
+      if (!next) {
+        selected = void 0;
+        return;
+      }
+      return next;
+    }, status() {
+      return selected?.failedAt !== void 0 ? "unreachable" : selected?.path ? selected.path.length ? "routing" : "arrived" : "planning";
+    }, reset() {
+      selected = void 0;
+    } };
+  }
+  function distance2(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
 
   // runtime/combat/formation-recovery-client.ts
   function routeKey(c) {
     return JSON.stringify([c?.id, c?.phase, c?.attempt]);
   }
   function createFormationRecoveryClient(p) {
+    const approachRoute = createCombatApproachRoute();
     let control, proposal;
     let outcome, route = null, seenId = "", drawings = [];
     let movementBlock;
@@ -1599,8 +1890,8 @@
     function shortenSegment(s, self) {
       const next = s.plot[0];
       if (next && !self.moving && p.stepSize) {
-        const distance2 = Math.hypot(next.x - self.x, next.y - self.y);
-        if (distance2 > p.stepSize) s.plot.unshift({ ...s.plot[0], map: self.map, x: self.x + (next.x - self.x) * p.stepSize / distance2, y: self.y + (next.y - self.y) * p.stepSize / distance2 });
+        const distance3 = Math.hypot(next.x - self.x, next.y - self.y);
+        if (distance3 > p.stepSize) s.plot.unshift({ ...s.plot[0], map: self.map, x: self.x + (next.x - self.x) * p.stepSize / distance3, y: self.y + (next.y - self.y) * p.stepSize / distance3 });
       }
     }
     function segmentReady(s, self) {
@@ -1682,7 +1973,7 @@
         p.log("routing", { ...control, destination: goal });
         Promise.resolve(promise).then(() => {
           if (route !== owned) return;
-          finish(Math.hypot(p.self().x - goal.x, p.self().y - goal.y) <= 12 ? void 0 : "route ended before the recovery position");
+          finish(Math.hypot(p.self().x - owned.goal.x, p.self().y - owned.goal.y) <= 12 ? void 0 : "route ended before the recovery position");
         }).catch((error) => {
           if (route === owned) finish(errorReason(error));
         });
@@ -1730,7 +2021,9 @@
         attempt: control.attempt,
         approachReady: p.approachReady?.(),
         goals: control.phase === "retry" ? p.goals?.() : void 0,
-        remaining: route?.remaining
+        remaining: route?.remaining,
+        coverageBlocked: movementBlock === "waiting for followers to preserve healing coverage",
+        followerRoute: control.mover !== p.self().name ? followerRoute() : void 0
       };
     }
     function plan(current, s) {
@@ -1738,13 +2031,15 @@
         p.plan();
         return;
       }
-      current.search ??= recoveryRoute(p.self(), current.goal, p.segmentClear);
+      const goals = [current.goal, ...control?.goals || []].filter((goal, index, all) => all.findIndex((other) => other.x === goal.x && other.y === goal.y) === index);
+      current.search ??= recoveryRoute(p.self(), goals, p.segmentClear);
       const points = current.search.tick();
       if (points === null) {
         finish("no safe same-map route to recovery position");
         return;
       }
       if (points) {
+        current.goal = points.at(-1);
         s.plot = points.map((point) => ({ ...point, map: p.self().map }));
         s.searching = false;
         s.found = true;
@@ -1755,7 +2050,7 @@
       if (proposal && p.context().allowed && proposal.target === p.context().target) return { ...proposal, at: p.now() };
     }
     function position() {
-      p.position({ ...control, reason: movementBlock || control.reason }, route?.remaining);
+      p.position({ ...control, goal: route?.goal || control.goal, reason: movementBlock || control.reason }, route?.remaining);
     }
     function movement() {
       if (!valid()) return false;
@@ -1767,19 +2062,54 @@
       position();
       return true;
     }
-    function followPoint(goal) {
-      if (!p.segmentClear) return goal;
-      const self = p.self();
-      if (!follower || Math.hypot(goal.x - follower.goal.x, goal.y - follower.goal.y) > 40)
-        follower = { goal: { ...goal }, search: recoveryRoute(self, goal, p.segmentClear) };
+    function followerRoute() {
+      if (!follower) return;
+      if (follower.failedAt !== void 0) return p.now() - follower.failedAt < 1e3 ? "unreachable" : "planning";
+      return follower.path ? follower.path.length ? "routing" : "arrived" : "planning";
+    }
+    function followGoals(goal) {
+      if (p.followGoals) return p.followGoals(goal).filter((point) => terminalValid(point, goal) && (!p.endpointSafe || p.endpointSafe(point)));
+      if (!p.endpointSafe) return [goal];
+      return [goal, ...Array.from({ length: 16 }, (_, i) => ({
+        x: goal.x + Math.cos(i * Math.PI / 8) * 39,
+        y: goal.y + Math.sin(i * Math.PI / 8) * 39
+      }))].filter(p.endpointSafe);
+    }
+    function terminalValid(point, goal) {
+      return p.followTerminalValid ? p.followTerminalValid(point, goal) : Math.hypot(point.x - goal.x, point.y - goal.y) <= 40;
+    }
+    function followerInvalid(goal) {
+      if (!follower) return true;
+      if (follower.failedAt !== void 0 && p.now() - follower.failedAt >= 1e3) return true;
+      const terminal = follower.terminal;
+      if (!terminal) return Math.hypot(goal.x - follower.goal.x, goal.y - follower.goal.y) > 40;
+      return !terminalValid(terminal, goal) || !!p.endpointSafe && !p.endpointSafe(terminal);
+    }
+    function followerPathReady(goal) {
+      if (follower.failedAt !== void 0) return false;
       if (!follower.path) {
         const result = follower.search.tick();
         if (result === null) {
-          follower = void 0;
-          return;
+          follower.failedAt = p.now();
+          return false;
         }
         follower.path = result;
+        follower.terminal = result?.at(-1);
       }
+      if (followerInvalid(goal)) {
+        follower = void 0;
+        return false;
+      }
+      return !!follower.path;
+    }
+    function followPoint(goal) {
+      if (!p.segmentClear) return goal;
+      const self = p.self();
+      if (followerInvalid(goal)) {
+        const goals = followGoals(goal);
+        follower = { goal: { ...goal }, search: recoveryRoute(self, goals, p.segmentClear) };
+      }
+      if (!followerPathReady(goal)) return;
       while (follower.path?.length && Math.hypot(follower.path[0].x - self.x, follower.path[0].y - self.y) < 6) follower.path.shift();
       return follower.path?.[0];
     }
@@ -1790,10 +2120,13 @@
       movement,
       blocks: () => valid(),
       followPoint,
+      approachPoint: approachRoute.next,
+      approachStatus: approachRoute.status,
       propose(target, goals) {
         if (!control && goals.length && p.context().allowed) proposal = { target, goals, at: p.now() };
       },
       stop() {
+        approachRoute.reset();
         cancel();
         control = void 0;
         proposal = void 0;
@@ -1804,7 +2137,7 @@
 
   // runtime/combat/sight-recovery.ts
   function createSightRecovery(p) {
-    let key = "", historyKey = "", history = [], trail = [], side = 1, progressAt = 0, distance2 = Infinity;
+    let key = "", historyKey = "", history = [], trail = [], side = 1, progressAt = 0, distance3 = Infinity;
     let waypoint = null, fan = 0, retryAt = 0, startedAt = 0, steps = 0;
     const failed = /* @__PURE__ */ new Map(), visited = /* @__PURE__ */ new Map();
     const cell = (v) => Math.round(v.x / 8) + "," + Math.round(v.y / 8);
@@ -1836,7 +2169,7 @@
         key = id;
         side = 1;
         progressAt = now;
-        distance2 = Infinity;
+        distance3 = Infinity;
         waypoint = null;
         fan = 0;
         retryAt = 0;
@@ -1854,8 +2187,8 @@
       if (now < retryAt) return true;
       if (waypoint) {
         const gap2 = Math.hypot(self.x - waypoint.x, self.y - waypoint.y);
-        if (gap2 < distance2 - 2) {
-          distance2 = gap2;
+        if (gap2 < distance3 - 2) {
+          distance3 = gap2;
           progressAt = now;
         }
         if (gap2 < 5) {
@@ -1881,7 +2214,7 @@
       const send = (v, why) => {
         steps++;
         waypoint = v;
-        distance2 = Math.hypot(v.x - self.x, v.y - self.y);
+        distance3 = Math.hypot(v.x - self.x, v.y - self.y);
         progressAt = now;
         p.report("Recovering sight: " + why);
         p.move(v);
@@ -2027,7 +2360,8 @@
     root.partyQueueClient?.stop();
     let active = true, busy2 = false, waiting = false, dirty = false, signature = "", sentAt = 0, retryAt = 0, revision = "", serial = 0;
     let sentAcknowledgement = "";
-    const acknowledgement = (report) => JSON.stringify([report.groupedCombat?.ack, report.groupedCombat?.queueAck, report.groupedCombat?.handoff]);
+    const readySignature = (ready) => [ready?.selection, ready?.target, ready?.ready, ready?.confirmation];
+    const acknowledgement = (report) => JSON.stringify([report.groupedCombat?.ack, report.groupedCombat?.queueAck, report.groupedCombat?.handoff, readySignature(report.groupedCombat?.independentReady)]);
     const timing = createHandoffTiming(root.__partyHandoffTrace ||= []);
     const handoff = createSuccessorClient({
       now: () => Date.now(),
@@ -2038,6 +2372,7 @@
       trace: (stage, details) => timing.event(stage, details)
     });
     const enabled = () => !!(shared.convoyActive?.() || shared.usesGroupedCombat?.() || shared.passingEncounterReport?.().length || shared.getPassingTarget?.() || shared.queueMembers?.().length);
+    const independent = shared.independentApproachPorts ? createIndependentApproachClient(shared.independentApproachPorts()) : null;
     const formation = shared.terrainRecoveryPorts ? createFormationRecoveryClient(shared.terrainRecoveryPorts()) : null;
     const host = parent;
     const passing = createPassingAdmission({ now: () => Date.now(), reserve: (target, admission) => shared.beginPassingAttack(target, admission, true) });
@@ -2132,6 +2467,24 @@
       if (pending.length) pending.forEach((e) => evidence(target, "engaged", e.action));
       else evidence(target, "engaged");
     }
+    let receivedRangeCommit = "";
+    function traceRangeCommit(group) {
+      const confirmation = group?.independentConfirmation;
+      if (!group?.committed || !confirmation) {
+        receivedRangeCommit = "";
+        return;
+      }
+      const key = JSON.stringify([group.selection, confirmation.id]);
+      if (key === receivedRangeCommit) return;
+      receivedRangeCommit = key;
+      timing.event("range-commit-received", {
+        target: group.target?.id,
+        selection: group.selection,
+        confirmation: confirmation.id,
+        serverAt: Date.now() + shared.queueClockOffset(),
+        monotonic: performance.now()
+      });
+    }
     function apply(data) {
       if (!active) return;
       shared.acceptCombatControl?.(data);
@@ -2143,6 +2496,7 @@
       revision = data.combatRevision || revision;
       shared.acceptQueue(group);
       timing.selection(root.__partyGroupedCombat ?? group);
+      traceRangeCommit(root.__partyGroupedCombat ?? group);
       root.partyRoleRunner?.wake();
       if (acknowledgement(shared.queueAcknowledgement ? shared.queueAcknowledgement() : shared.queueReport()) !== sentAcknowledgement) flush();
     }
@@ -2156,10 +2510,25 @@
         wait();
       });
     }
+    let ticking = false;
     function tick() {
+      if (ticking) {
+        dirty = true;
+        return;
+      }
+      ticking = true;
+      try {
+        tickOnce();
+      } finally {
+        ticking = false;
+      }
+    }
+    function tickOnce() {
       if (!active || Date.now() < retryAt) return;
       if (!enabled()) return;
-      formation?.tick();
+      independent?.tick();
+      if (independent?.report()) formation?.stop();
+      else formation?.tick();
       const passingTarget = shared.getWalkingPassiveTarget?.(true);
       if (passingTarget) preparePassing(passingTarget, true);
       const id = shared.sharedTargetId(), entity = id && get_entity(id);
@@ -2169,7 +2538,7 @@
       dirty = false;
       const report = shared.queueReport();
       report.groupedCombat.evidence = reportEvidence(report.groupedCombat.deaths).filter((e) => e.server === report.server && e.map === character.map && e.in === character.in);
-      const next = JSON.stringify([report.x, report.y, report.hp, report.rip, report.lastDeath, report.groupedCombat.epoch, report.groupedCombat.currentAttackers, report.groupedCombat.travelCandidates, report.groupedCombat.huntDefense, report.groupedCombat.passingAcknowledgement, report.groupedCombat.passingEncounters, report.groupedCombat.formationRecovery, report.groupedCombat.pursuitAck, report.groupedCombat.lootPending, report.groupedCombat.claims?.map((c) => [c.id, c.map, c.in, c.server, c.external]), report.groupedCombat.candidates, report.groupedCombat.threats, report.groupedCombat.sightings, report.groupedCombat.evidence, report.groupedCombat.deaths, report.groupedCombat.queueAck, report.groupedCombat.ack, report.groupedCombat.handoff, report.monsterHunt]);
+      const next = JSON.stringify([report.x, report.y, report.hp, report.rip, report.lastDeath, report.groupedCombat.epoch, readySignature(report.groupedCombat.independentReady), report.groupedCombat.currentAttackers, report.groupedCombat.travelCandidates, report.groupedCombat.huntDefense, report.groupedCombat.passingAcknowledgement, report.groupedCombat.passingEncounters, report.groupedCombat.formationRecovery, report.groupedCombat.pursuitAck, report.groupedCombat.lootPending, report.groupedCombat.claims?.map((c) => [c.id, c.map, c.in, c.server, c.external]), report.groupedCombat.candidates, report.groupedCombat.threats, report.groupedCombat.sightings, report.groupedCombat.evidence, report.groupedCombat.deaths, report.groupedCombat.queueAck, report.groupedCombat.ack, report.groupedCombat.handoff, report.monsterHunt]);
       if (next === signature && Date.now() - sentAt < 1e3) return;
       signature = next;
       sentAt = Date.now();
@@ -2191,6 +2560,19 @@
         if (dirty) tick();
       });
     }
+    const socket = host.socket;
+    let wakeQueued = false;
+    function nativePositionChanged() {
+      if (!active || wakeQueued) return;
+      wakeQueued = true;
+      dirty = true;
+      queueMicrotask(() => {
+        wakeQueued = false;
+        if (active) tick();
+      });
+    }
+    socket?.on?.("player", nativePositionChanged);
+    socket?.on?.("entities", nativePositionChanged);
     const timer = setInterval(tick, 100);
     function preparePassing(target, reserveOnly = false) {
       if (target.type !== "monster") return false;
@@ -2217,6 +2599,7 @@
       reportEvidence,
       sight,
       formation,
+      independent,
       timing,
       handoff,
       death(id) {
@@ -2238,8 +2621,11 @@
         sentAt = 0;
       },
       stop() {
+        independent?.stop();
         formation?.stop();
         active = false;
+        socket?.off?.("player", nativePositionChanged);
+        socket?.off?.("entities", nativePositionChanged);
         clearInterval(timer);
       }
     };
@@ -2265,8 +2651,12 @@
       }
     };
     function draw() {
+      if (host.no_graphics || !host.PIXI?.Graphics || !host.map || host.socket?.disconnected) {
+        clear();
+        return;
+      }
       const markers = shared.queueMarkers() || [];
-      if (!host.PIXI?.Graphics || !host.map || !markers.length || host.socket?.disconnected) {
+      if (!markers.length) {
         clear();
         return;
       }
@@ -2509,6 +2899,9 @@
         }
         pendingReturn = true;
         revived = false;
+      } else if (!pendingReturn && ports.needsEventReturn?.()) {
+        pendingReturn = true;
+        revived = false;
       }
     }
     return async () => {
@@ -2620,6 +3013,7 @@
     });
     const recoverFromDeath = createDeathRecovery({
       isDead: () => !!character.rip,
+      needsEventReturn: () => sharedRoutine.eventRejoinRequired?.() === true,
       blocked: () => !!sharedRoutine.dungeonOwned?.() || !!sharedRoutine.escapeOwnsRevival?.(),
       respawn: () => sharedRoutine.dungeonOwned?.() || sharedRoutine.escapeOwnsRevival?.() ? Promise.reject(Error("Recovery owns revival")) : Promise.resolve(respawn()),
       releaseCombat: () => {
@@ -2639,9 +3033,10 @@
     }
     function passingTarget() {
       if (sharedRoutine.dungeonOwned?.()) return null;
+      if (sharedRoutine.frankyCombatActive?.()) return null;
       if (character.ctype === "merchant" || !active || character.rip || !resolvedRole().combat || ["pending", "feed"].includes(sharedRoutine.getAbtestingMode())) return null;
-      if (sharedRoutine.frankyCombatActive?.()) return sharedRoutine.getWalkingPassiveTarget?.() || null;
-      return sharedRoutine.getPassingTarget?.() || null;
+      const target = sharedRoutine.getPassingTarget?.() || null;
+      return target && sharedRoutine.allowsPassingTarget(target) ? target : null;
     }
     function attackTarget() {
       const current = currentTarget(), passing = passingTarget();
@@ -2683,6 +3078,8 @@
       return exclusiveCombat() ? null : sharedRoutine.getPriorityEventTarget?.() || null;
     }
     function fallbackTarget() {
+      const drain = sharedRoutine.getConsoleDrainTarget?.();
+      if (drain) return drain;
       if (sharedRoutine.dungeonOwned?.()) return sharedRoutine.getDungeonTarget?.() || null;
       if (sharedRoutine.returnCombatActive?.()) return sharedRoutine.returnDefenseTarget?.() || null;
       if (sharedRoutine.frankyCombatActive?.()) return sharedRoutine.getEventTarget();
@@ -2710,6 +3107,7 @@
         return;
       }
       const current = currentTarget();
+      if (root.__partyConsoleMaintenance?.mode === "draining" && current) return;
       const closer = !exclusiveCombat() && current && !attacks.hasStarted(current.id) && sharedRoutine.getCloserHuntTarget?.(current);
       if (closer) {
         root.sharedRoutine?.resetCombatMovement?.();
@@ -2720,8 +3118,9 @@
       if (!sharedRoutine.returnCombatActive?.() && !invalidated && current) {
         const priorityEvent = priorityEventTarget();
         const rare = sharedRoutine.dungeonOwned?.() ? null : sharedRoutine.getRareTarget?.();
-        const nominated = sharedRoutine.dungeonOwned?.() ? sharedRoutine.getDungeonTarget?.() : sharedRoutine.usesLeaderTarget?.() ? sharedRoutine.getGroupedTarget() : null;
-        if ((!priorityEvent || priorityEvent.id === selectedTarget) && (!rare || rare.id === selectedTarget) && (!(sharedRoutine.dungeonOwned?.() || sharedRoutine.usesLeaderTarget?.()) || nominated?.id === selectedTarget)) return;
+        const franky = !!sharedRoutine.frankyCombatActive?.();
+        const nominated = franky ? sharedRoutine.getEventTarget() : sharedRoutine.dungeonOwned?.() ? sharedRoutine.getDungeonTarget?.() : sharedRoutine.usesLeaderTarget?.() ? sharedRoutine.getGroupedTarget() : null;
+        if ((!priorityEvent || priorityEvent.id === selectedTarget) && (!rare || rare.id === selectedTarget) && (!(franky || sharedRoutine.dungeonOwned?.() || sharedRoutine.usesLeaderTarget?.()) || nominated?.id === selectedTarget)) return;
       }
       invalidated = false;
       selecting = true;
@@ -2788,6 +3187,7 @@
           enabled: combatAllowed(),
           context: JSON.stringify([character.map, character.in]),
           target: selectedTarget,
+          retainedTarget: sharedRoutine.sharedTargetId?.() || null,
           accepted: root.partyCombatState.attackTiming?.accepted || 0
         });
         if (target) missingSince = 0;
@@ -2856,6 +3256,12 @@
       }
     }
     return root.partyRoleRunner = {
+      hasStartedTarget(id) {
+        return attacks.hasStarted(id);
+      },
+      engagedTargetId() {
+        return attacks.engagedTargetId();
+      },
       isKnownDead(id) {
         return killed.has(id);
       },
