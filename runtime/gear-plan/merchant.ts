@@ -47,7 +47,7 @@ function find(state: AnyObj, merchant: string, name: string, level: number, used
 export const CRAFT_PER_RUN = 3;
 /** Hoechstmenge fuer einen automatisch angelegten Kaufauftrag (WTB) auf ein Grundteil. */
 export const BID_MAX_QTY = 10;
-export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; shopSells?: (item: string) => boolean; bidPrice?: (item: string) => { price: number; why: string } | null } = {}): MerchantStep[] {
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; shopSells?: (item: string) => boolean; bidPrice?: (item: string, qty?: number) => { price: number; why: string } | null } = {}): MerchantStep[] {
   const merchant: string | undefined = state.merchantCharacter;
   if (!merchant) return [];
   const out: MerchantStep[] = [];
@@ -244,7 +244,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
   for (const e of shopping) {
     if (e.status !== "farm" || e.route.kind !== "market" || /^WTB|Stufe \+/.test(e.route.text) || e.qty < 1 || e.qty > BID_MAX_QTY) continue;
     if ((state.standBids || {})[e.item]) continue;
-    const offer = opts.bidPrice?.(e.item);
+    const offer = opts.bidPrice?.(e.item, e.qty);
     if (!offer) continue;
     out.push({ kind: "bid", character: merchant, target: e.characters[0] || merchant, item: { name: e.item }, price: offer.price, quantity: e.qty, why: `Kaufauftrag ${e.qty}x ${e.item} bis ${offer.price.toLocaleString("de-DE")} Gold (${offer.why})` });
   }

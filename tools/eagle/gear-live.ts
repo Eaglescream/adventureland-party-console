@@ -8,6 +8,7 @@ import { goldPerHour } from "../../runtime/gear-plan/rates.ts";
 import { measuredKph, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { levelCost } from "../../runtime/gear-plan/levels.ts";
 import { createMarketBuyer, type Listing } from "../../runtime/gear-plan/market-buy.ts";
+import { bidOffer } from "../../runtime/gear-plan/buy-guard.ts";
 import { loadNative } from "./gear-power.ts";
 import { score } from "../../runtime/gear-plan/rank.ts";
 import { decideStep, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
@@ -94,7 +95,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -212,16 +213,18 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
   const seen = new Set(opts.kills.windows.flatMap((w) => Object.keys(w.counts)));
   // Preis fuer einen Kaufauftrag (WTB) auf ein Grundteil: nur mit Bezug (guenstigstes aktuelles +0-Angebot, sonst letzter +0-Preis), +10 %, und hoechstens BID_MAX_HOURS Einkommen je Stueck.
   const BID_MAX_HOURS = 4;
-  const bidPrice = (item: string): { price: number; why: string } | null => {
+  const bidPrice = (item: string, qty = 1): { price: number; why: string } | null => {
     const asks = listings.filter((l) => l.item === item && l.level === 0 && l.price > 0 && l.price < 1e10).map((l) => l.price);
     const h = history[item] || {};
     const ref = asks.length ? { v: Math.min(...asks), src: "guenstigstes +0-Angebot" }
       : Number(h.recent) > 0 && !(Number(h.recentLevel) > 0) ? { v: Number(h.recent), src: "letzter +0-Preis" }
       : Number(h.lowest) > 0 && !(Number(h.lowestLevel) > 0) ? { v: Number(h.lowest), src: "niedrigster +0-Preis" } : null;
-    if (!ref || !(gold.value > 0)) return null;
-    const price = Math.ceil(ref.v * 1.1);
-    const hours = price / gold.value;
-    return hours <= BID_MAX_HOURS ? { price, why: `${ref.src} ${Math.round(ref.v).toLocaleString("de-DE")} +10 %, ${hours.toFixed(1)} h Einkommen` } : null;
+    // Offene Kaufauftraege zaehlen gegen das Budget; Bankgold unbekannt = nur Preis- und Stundengrenze.
+    const committed = Object.values((state.standBids || {}) as Record<string, AnyObj | undefined>).reduce((sum, b) => sum + (b && Number(b.quantity) > 0 ? Number(b.price) * Number(b.quantity) : 0), 0);
+    const bank = Number((state.bankSnapshot as AnyObj | null | undefined)?.gold);
+    const recent = Number(h.recent) > 0 && !(Number(h.recentLevel) > 0) ? Number(h.recent) : null;
+    const offer = bidOffer({ ref, recent, goldPerHour: gold.value, qty, bankGold: Number.isFinite(bank) ? bank : null, committed, budgetPct: opts.buyBudgetPct ?? 5, priceFactor: opts.buyPriceFactor ?? 1.25, maxHours: BID_MAX_HOURS });
+    return "price" in offer ? offer : null;
   };
   const shopSells = (item: string): boolean => (Object.values(G.npcs || {}) as AnyObj[]).some((n) => Array.isArray(n?.items) && n.items.includes(item) && Number(G.items?.[item]?.g) > 0);
   return { ...result, bidPrice, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };

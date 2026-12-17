@@ -287,3 +287,14 @@ test('sicheres Teil beim Compound: Pflicht-Offering je Stufe',()=>{
  const s=planMerchant([r],st(),dec);
  assert.ok(s.filter(x=>x.kind==='rule').every(x=>x.rule.required===true));
 });
+
+test('WTB: die benoetigte Menge geht an die Preis-/Budgetpruefung', () => {
+  const { planMerchant } = require('../../runtime/gear-plan/merchant.ts');
+  const seen = [];
+  const bidPrice = (item, qty) => { seen.push([item, qty]); return qty > 3 ? null : { price: 1000, why: 'x' }; };
+  const entry = (qty) => ({ item: 'cheap', qty, characters: ['E'], status: 'farm', hours: 1, maxLevel: 0, scrollHours: 0, route: { kind: 'market', hours: 1, text: 'Markt: ab 900 Gold' } });
+  const st = { merchantCharacter: 'M', characters: { M: { items: [] } }, standBids: {} };
+  assert.equal(planMerchant([], st, undefined, [entry(2)], { bidPrice }).filter((x) => x.kind === 'bid').length, 1);
+  assert.equal(planMerchant([], st, undefined, [entry(5)], { bidPrice }).filter((x) => x.kind === 'bid').length, 0);
+  assert.deepEqual(seen, [['cheap', 2], ['cheap', 5]]);
+});
