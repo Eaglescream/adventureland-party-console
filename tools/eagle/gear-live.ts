@@ -95,7 +95,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; spotMode?: "auto" | "aoe" | "single"; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -152,6 +152,8 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     seasonal: (item) => (G.items?.[item]?.set === "holidays" ? "Saisonteil: nur zur Weihnachtszeit regulaer erhaeltlich, sonst Markt" : null),
     drops: (item) => (catalog.get(item)?.meta?.world?.drops || []) as DropRow[],
     bestiary, craft: G.craft || {}, dps, luck, rollers: Math.max(1, Math.min(3, fighters.length || 3)), goldPerHour: gold.value,
+    // Flaechenschaden: Naeherung, bis gemessene AOE-Raten vorliegen (Mage-Kette, Ranger-Pouchbow, Fan, Cleave treffen im Mittel ~4 Ziele mit ~60 % Schaden).
+    aoe: { targets: 4, damage: 0.6, maxSeconds: 12 }, spotMode: opts.spotMode,
     shopPrice: (item) => {
       for (const npc of Object.values(G.npcs || {}) as AnyObj[]) if (Array.isArray(npc?.items) && npc.items.includes(item) && Number(G.items?.[item]?.g) > 0) return Number(G.items[item].g);
       return null;

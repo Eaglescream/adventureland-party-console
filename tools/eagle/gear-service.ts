@@ -65,7 +65,7 @@ export function createGearService(root: string, data: string, port = 3010) {
   setInterval(() => void sample(), 600_000).unref();
   async function computeNeeds() {
     const view = describe(load(), { items: gameItems() }) as { presets: { plan: GearPlan }[]; plans: { plan: GearPlan }[]; assignments: Assignment[]; farm: { maxHoursPerItem: number } };
-    return liveNeeds({ root, data, base: `http://127.0.0.1:${port}`, exclude: blockedNow(), plans: [...view.presets, ...view.plans].map((e) => e.plan), assignments: view.assignments, maxHoursPerItem: view.farm.maxHoursPerItem, buyBudgetPct: (view.farm as { buyBudgetPct?: number }).buyBudgetPct, buyPriceFactor: (view.farm as { buyPriceFactor?: number }).buyPriceFactor, ledger: readLedger(), kills: readKills() });
+    return liveNeeds({ root, data, base: `http://127.0.0.1:${port}`, exclude: blockedNow(), plans: [...view.presets, ...view.plans].map((e) => e.plan), assignments: view.assignments, maxHoursPerItem: view.farm.maxHoursPerItem, buyBudgetPct: (view.farm as { buyBudgetPct?: number }).buyBudgetPct, buyPriceFactor: (view.farm as { buyPriceFactor?: number }).buyPriceFactor, spotMode: (view.farm as { spotMode?: "auto" | "aoe" | "single" }).spotMode, ledger: readLedger(), kills: readKills() });
   }
   // Farm-Treiber: nur bei enabled && !dryRun. Haelt "XP optimized" zurueck, solange es etwas zu farmen gibt (Datei gear-farm-hold.json).
   const holdFile = path.join(data, "gear-farm-hold.json");

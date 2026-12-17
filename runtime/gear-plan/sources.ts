@@ -11,7 +11,7 @@ export interface Bestiary { id: string; name?: string; hp?: number; definition?:
 export interface Recipe { items?: [number, string, number?][]; cost?: number; quest?: string }
 
 /** Ein Monster, das fuer diese Route gejagt werden muss (bei Crafts die Zutaten, rekursiv). */
-export interface FarmTarget { monsterId: string; mapId?: string; item: string; qty: number; hours: number; attack: number; hp: number }
+export interface FarmTarget { monsterId: string; mapId?: string; item: string; qty: number; hours: number; attack: number; hp: number; /** Spielweise, mit der die Stunden gerechnet sind (nur mit AOE-Modell gesetzt). */ mode?: "aoe" | "single" }
 
 export interface Route {
   kind: "drop" | "zone" | "craft" | "npc" | "market" | "none";
@@ -55,6 +55,11 @@ export interface RouterInput {
   parallel?: number;
   /** Anteil der theoretischen Respawn-Rate, der real erreicht wird. Standard 0,48 (gemessen: Tiny Crab 5,75 von 12 Kills/s). */
   respawnEfficiency?: number;
+  /** Flaechenschaden der Gruppe: wie viele Ziele ein Treffer im Mittel erfasst, wie viel Schaden je Ziel bleibt (0-1) und bis zu welcher
+   *  Kampfdauer (Sekunden Gruppenschaden je Ziel) AOE gezogen wird. Schwere Ziele nie (Fan-of-Knives-Regel). Fehlt es, rechnet nur Einzelziel. */
+  aoe?: { targets: number; damage: number; maxSeconds: number } | null;
+  /** auto: das Schnellere, aoe/single: erzwingen (AOE nur wo moeglich). */
+  spotMode?: "auto" | "aoe" | "single";
 }
 
 /** Hoechster Angriff, bis zu dem ein kooperatives Monster als normale Quelle gilt. */
@@ -80,22 +85,32 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
   const efficiency = input.respawnEfficiency ?? 0.48;
   const memo = new Map<string, Route>();
 
-  function killsPerHour(monsterId: string, mapId?: string): number {
+  function killsPerHourMode(monsterId: string, mapId?: string): { kph: number; mode?: "aoe" | "single" } {
     const m = input.bestiary.get(monsterId);
-    if (!m) return 0;
+    if (!m) return { kph: 0 };
     const measured = input.measuredKph?.(monsterId);
-    if (measured && measured.perHour > 0) return measured.perHour;
+    if (measured && measured.perHour > 0) return { kph: measured.perHour };
     const spawns = (m.spawnRecords || []).filter((s) => s.count > 0 && !(s.restrictions || []).includes("ignore") && (!mapId || s.map === mapId));
     const count = spawns.reduce((sum, s) => sum + s.count, 0);
-    if (!count) return 0;
+    if (!count) return { kph: 0 };
     const hp = Number(m.hp ?? (m.definition as { hp?: number } | undefined)?.hp) || 1;
     const respawn = Number((m.definition as { respawn?: number } | undefined)?.respawn) || 5;
+    const respawnCap = ((count * 3600) / respawn) * efficiency;
     // Schaden begrenzt (mehrere Ziele gleichzeitig), Respawn begrenzt (nie die volle Rate erreichbar).
     // Die Konsole verteilt die Gruppe nur auf Monster, die ein einzelner Kaempfer in einem Zug toetet (scatter); alle anderen werden gemeinsam
     // bekaempft, also nur ein Ziel auf einmal mit dem vollen Gruppenschaden. Naeherung: ein Drittel des Gruppenschadens je Kaempfer.
     const spread = hp <= input.dps / Math.max(1, parallel) ? Math.min(count, parallel) : 1;
-    return Math.min(ceiling, (3600 / (hp / input.dps + 1.2)) * spread, ((count * 3600) / respawn) * efficiency);
+    const single = Math.min(ceiling, (3600 / (hp / input.dps + 1.2)) * spread, respawnCap);
+    const aoe = input.aoe, mode = input.spotMode ?? "auto";
+    if (!aoe || mode === "single") return { kph: single, mode: aoe ? "single" : undefined };
+    // AOE: nur bei mehreren gleichzeitigen Zielen und nicht gegen schwere Ziele (zieht sonst Adds in einen verlorenen Kampf).
+    const hit = Math.min(Math.max(1, aoe.targets), count);
+    const seconds = hp / Math.max(1, input.dps * aoe.damage);
+    if (hit < 2 || seconds > aoe.maxSeconds) return { kph: single, mode: "single" };
+    const aoeKph = Math.min(ceiling, (3600 / (seconds + 1.2)) * hit, respawnCap);
+    return mode === "aoe" || aoeKph > single ? { kph: aoeKph, mode: "aoe" } : { kph: single, mode: "single" };
   }
+  const killsPerHour = (monsterId: string, mapId?: string): number => killsPerHourMode(monsterId, mapId).kph;
 
   function bestDrop(item: string, qty: number): Route {
     const rows = input.drops(item).filter((d) => d.rate > 0 && d.monsterId);
@@ -104,7 +119,8 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     for (const d of rows) {
       if (d.monsterId && input.exclude?.(d.monsterId)) continue;
       const m = input.bestiary.get(d.monsterId!);
-      const kph = m && !isBoss(m) ? killsPerHour(d.monsterId!, d.sourceType === "zone" ? d.mapId : undefined) : 0;
+      const km = m && !isBoss(m) ? killsPerHourMode(d.monsterId!, d.sourceType === "zone" ? d.mapId : undefined) : { kph: 0 as number, mode: undefined as "aoe" | "single" | undefined };
+        const kph = km.kph;
       const perKill = Math.min(1, d.rate * (input.luck / 100) * input.rollers); // jeder Kaempfer wuerfelt selbst
       // Zufalls-Tauschwege (Edelstein oder Kiste wird gegen ein zufaelliges Teil getauscht) sind keine verlaessliche Quelle fuer ein bestimmtes Teil.
       if ((d.acquisitionPath || []).slice(0, -1).some((step) => RANDOM_EXCHANGE.test(String(step)))) {
@@ -127,9 +143,9 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         const def = (m!.definition || {}) as { attack?: number; hp?: number };
         best = {
           kind: d.sourceType === "zone" ? "zone" : "drop", hours,
-          text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""}: 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills, ${Math.round(kph).toLocaleString("de-DE")} Kills/h${input.measuredKph?.(d.monsterId!) ? " (gemessen)" : " (geschaetzt)"}, HP ${Math.round((Number(m!.hp ?? def.hp) || 0) / 1000)}k, Atk ${Number(def.attack) || "?"}${via ? ", ueber " + via : ""}`,
+          text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""}: 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills, ${Math.round(kph).toLocaleString("de-DE")} Kills/h${input.measuredKph?.(d.monsterId!) ? " (gemessen)" : km.mode === "aoe" ? " (geschaetzt, AOE)" : " (geschaetzt)"}, HP ${Math.round((Number(m!.hp ?? def.hp) || 0) / 1000)}k, Atk ${Number(def.attack) || "?"}${via ? ", ueber " + via : ""}`,
           notes: [],
-          targets: [{ monsterId: d.monsterId!, mapId: d.sourceType === "zone" ? d.mapId : undefined, item, qty, hours, attack: Number(def.attack) || 0, hp: Number(m!.hp ?? def.hp) || 0 }],
+          targets: [{ monsterId: d.monsterId!, mapId: d.sourceType === "zone" ? d.mapId : undefined, item, qty, hours, attack: Number(def.attack) || 0, hp: Number(m!.hp ?? def.hp) || 0, ...(km.mode ? { mode: km.mode } : {}) }],
         };
       }
     }
