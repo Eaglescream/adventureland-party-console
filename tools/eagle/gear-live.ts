@@ -228,7 +228,7 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
 }
 
 /** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */
-export async function liveDecider(opts: { root: string; base: string; ledger: { samples: { at: number; gold: number }[] }; maxHoursPerItem: number }): Promise<(item: string, level: number) => Decision | null> {
+export async function liveDecider(opts: { root: string; base: string; ledger: { samples: { at: number; gold: number }[] }; maxHoursPerItem: number; safeHours?: number; cheapHours?: number; riskOverrides?: Record<string, "safe" | "normal" | "cheap"> }): Promise<(item: string, level: number) => Decision | null> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const history: AnyObj = state.standPriceHistory || {};
@@ -258,5 +258,5 @@ export async function liveDecider(opts: { root: string; base: string; ledger: { 
     return m != null && k != null ? Math.min(m, k) : m ?? k;
   };
   const stock = (state.upgradeOfferingStock || {}) as Partial<Record<OfferingId, number>>;
-  return (item, level) => decideStep({ tables, item, level, offeringPrice, value: value(item), marketValue: listed(item), stock, budget: gold.value * opts.maxHoursPerItem, goldPerHour: gold.value });
+  return (item, level) => decideStep({ tables, item, level, offeringPrice, value: value(item), marketValue: listed(item), stock, budget: gold.value * opts.maxHoursPerItem, goldPerHour: gold.value, safeHours: opts.safeHours, cheapHours: opts.cheapHours, overrides: opts.riskOverrides });
 }

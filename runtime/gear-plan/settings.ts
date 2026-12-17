@@ -7,10 +7,11 @@ import { CLASS_KEYS, SLOT_KEYS, type Assignment, type FarmSettings, type GearPla
 
 export const DEFAULT_FARM: FarmSettings = {
   enabled: false, dryRun: true, allowRisky: false, allowBuy: true, autoEquip: true, autoMerchant: false, maxHoursPerItem: 24, characters: [],
+  safeHours: 8, cheapHours: 1, riskOverrides: {}, buyBudgetPct: 5, buyPriceFactor: 1.25, spotMode: "auto",
 };
 
 export function defaultSettings(): GearSettings {
-  return { version: 1, plans: [], assignments: [], farm: { ...DEFAULT_FARM } };
+  return { version: 1, plans: [], assignments: [], farm: { ...DEFAULT_FARM, riskOverrides: {} } };
 }
 
 function cleanWish(value: unknown): SlotWish | null {
@@ -62,6 +63,16 @@ export function normalizeSettings(raw: unknown): GearSettings {
     if (Number.isFinite(Number(f.maxHoursPerItem)) && Number(f.maxHoursPerItem) > 0) base.farm.maxHoursPerItem = Number(f.maxHoursPerItem);
     if (typeof f.pin === "string") { const pin = f.pin.trim(); if (pin) base.farm.pin = pin; else delete base.farm.pin; }
     if (Array.isArray(f.characters)) base.farm.characters = f.characters.filter((c): c is string => typeof c === "string");
+    const inRange = (v: unknown, lo: number, hi: number) => Number.isFinite(Number(v)) && Number(v) >= lo && Number(v) <= hi;
+    if (inRange(f.safeHours, 0.5, 1000)) base.farm.safeHours = Number(f.safeHours);
+    if (inRange(f.cheapHours, 0, 1000)) base.farm.cheapHours = Number(f.cheapHours);
+    if (base.farm.cheapHours >= base.farm.safeHours) base.farm.cheapHours = Math.max(0, Math.min(DEFAULT_FARM.cheapHours, base.farm.safeHours / 2));
+    if (inRange(f.buyBudgetPct, 0, 50)) base.farm.buyBudgetPct = Number(f.buyBudgetPct);
+    if (inRange(f.buyPriceFactor, 1, 5)) base.farm.buyPriceFactor = Number(f.buyPriceFactor);
+    if (f.spotMode === "auto" || f.spotMode === "aoe" || f.spotMode === "single") base.farm.spotMode = f.spotMode;
+    if (f.riskOverrides && typeof f.riskOverrides === "object" && !Array.isArray(f.riskOverrides)) {
+      for (const [name, cls] of Object.entries(f.riskOverrides)) if (name && (cls === "safe" || cls === "normal" || cls === "cheap")) base.farm.riskOverrides[name] = cls;
+    }
   }
   return base;
 }

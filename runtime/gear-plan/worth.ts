@@ -40,11 +40,11 @@ export type RiskClass = "safe" | "normal" | "cheap";
 export const SAFE_HOURS = 8, CHEAP_HOURS = 1;
 /** Ab dieser Chance meldet die Entscheidung `sure` (rein zur Anzeige; keine Ablehnung darunter, hohe Stufen erreichen sie nie). */
 export const SURE_CHANCE = 0.95;
-export function riskClass(value: number | null, goldPerHour: number, override?: RiskClass): RiskClass {
+export function riskClass(value: number | null, goldPerHour: number, override?: RiskClass, limits: { safeHours?: number; cheapHours?: number } = {}): RiskClass {
   if (override) return override;
   if (value == null || !(goldPerHour > 0)) return "normal";
   const hours = value / goldPerHour;
-  return hours >= SAFE_HOURS ? "safe" : hours < CHEAP_HOURS ? "cheap" : "normal";
+  return hours >= (limits.safeHours ?? SAFE_HOURS) ? "safe" : hours < (limits.cheapHours ?? CHEAP_HOURS) ? "cheap" : "normal";
 }
 
 export interface Decision { ok: boolean; offering: OfferingId | null; options: Option[]; best: Option | null; limit: number | null; reason: string; risk: RiskClass; sure: boolean }
@@ -66,6 +66,10 @@ export interface WorthInput {
   goldPerHour?: number;
   /** Feste Risikoklasse (Einstellung je Teil/Slot); schlaegt die automatische Einstufung. */
   risk?: RiskClass;
+  /** Teilnamen mit fester Klasse (Einstellung) und die Schwellen in Stunden. */
+  overrides?: Record<string, RiskClass>;
+  safeHours?: number;
+  cheapHours?: number;
 }
 
 /** Erwartete Kosten je Erfolg: (Rolle + Offering) / p + (1 - p) / p * Wert der verlorenen Teile. */
@@ -85,7 +89,7 @@ export function decideStep(input: WorthInput): Decision {
     if (price == null || !p) continue;
     options.push({ offering, chance: p, cost: (scroll + price) / p + ((1 - p) / p) * m * from });
   }
-  const risk = riskClass(from, input.goldPerHour ?? 0, input.risk);
+  const risk = riskClass(from, input.goldPerHour ?? 0, input.risk ?? input.overrides?.[item], { safeHours: input.safeHours, cheapHours: input.cheapHours });
   if (!options.length) return { ok: false, offering: null, options, best: null, limit: null, reason: "Keine Chance berechenbar", risk, sure: false };
   const cheapest = (list: Option[]) => list.reduce((a, b) => (b.cost < a.cost ? b : a));
   // Marktvergleich nur mit echten Preisen beider Stufen; ein aus Herstellkosten gerechneter Wert wuerde sich selbst vergleichen.

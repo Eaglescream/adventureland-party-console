@@ -67,3 +67,12 @@ test('billig: nie ein Offering, auch wenn es rechnerisch laeuft; sicher meldet s
  assert.ok(easy.best.chance>=SURE_CHANCE);assert.equal(easy.sure,true);assert.equal(easy.risk,'safe');
  const hard=decideStep(rich({risk:'safe'}));assert.equal(hard.sure,false);
 });
+test('Schwellen und Teil-Override kommen aus den Einstellungen', () => {
+  const gph = 3.8e6;
+  assert.equal(riskClass(20e6, gph, undefined, { safeHours: 4, cheapHours: 1 }), 'safe');  // 5,3 h >= 4
+  assert.equal(riskClass(20e6, gph, undefined, { safeHours: 8, cheapHours: 6 }), 'cheap'); // 5,3 h < 6
+  const d = decideStep(rich({ goldPerHour: gph, safeHours: 1000 }));
+  assert.equal(d.risk, 'normal');
+  assert.equal(decideStep(rich({ goldPerHour: gph, overrides: { dagger: 'safe' } })).risk, 'safe');
+  assert.equal(decideStep(rich({ goldPerHour: gph, overrides: { other: 'safe' }, safeHours: 1000 })).risk, 'normal');
+});

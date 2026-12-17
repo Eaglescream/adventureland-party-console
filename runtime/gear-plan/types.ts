@@ -57,6 +57,16 @@ export interface FarmSettings {
   /** Fest gewaehltes Farmziel (Monster-ID), z. B. "crab": wird genommen, solange es ein Plan-Teil liefert. Leer: der Planer waehlt. */
   pin?: string;
   characters: string[];
+  /** Risikoklassen: ab so vielen Stunden Gruppen-Einnahmen gilt ein Teil als teuer (sicher), unter cheapHours als billig. */
+  safeHours: number;
+  cheapHours: number;
+  /** Feste Klasse je Item-Name; schlaegt die automatische Einstufung. */
+  riskOverrides: Record<string, "safe" | "normal" | "cheap">;
+  /** Markt-Einkauf: Tagesbudget in Prozent des Bankgolds und hoechster Preis als Faktor des Marktmedians. */
+  buyBudgetPct: number;
+  buyPriceFactor: number;
+  /** Spotwahl: automatisch nach Teilen pro Stunde, oder AOE/Single Target erzwingen. */
+  spotMode: "auto" | "aoe" | "single";
 }
 
 export interface GearSettings {

@@ -193,7 +193,7 @@ export function createGearService(root: string, data: string, port = 3010) {
       const now = Date.now();
       const headers = { "Content-Type": "application/json", Origin: base };
       let sent = 0, sentPhysical = 0;
-      const decide = await liveDecider({ root, base, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
+      const decide = await liveDecider({ root, base, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem, safeHours: farm.safeHours, cheapHours: farm.cheapHours, riskOverrides: farm.riskOverrides });
       // Kaeufe haengen vom Gold ab: je Durchlauf hoechstens ein Viertel von Beutel- plus Bankgold (1 Mio. bleibt in Reserve), nie mehr als 20 Stueck je Teil.
       let budget = Math.max(0, (Number(state.characters?.[merchant]?.gold) || 0) + (Number(state.bank?.gold) || 0) - 1_000_000) * 0.25;
       const withdrawing = new Set(((state.withdrawals?.[merchant] || []) as any[]).map((w) => `${w.pack}:${w.slot}`));
@@ -348,7 +348,7 @@ export function createGearService(root: string, data: string, port = 3010) {
           const value = needsCache.value as { shopping: Parameters<typeof chooseFarmTarget>[0]; rows: Parameters<typeof planEquips>[0] };
           const decision = chooseFarmTarget(value.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow(), maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS });
           const live = (await (await fetch(`http://127.0.0.1:${port}/party-api/state`)).json()) as Record<string, any>;
-          const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem });
+          const dec = await liveDecider({ root, base: `http://127.0.0.1:${port}`, ledger: readLedger(), maxHoursPerItem: farm.maxHoursPerItem, safeHours: farm.safeHours, cheapHours: farm.cheapHours, riskOverrides: farm.riskOverrides });
           const order = ranked(value.rows as any[], live, dec);
           res.end(JSON.stringify({ ...value, farm, decision, jobs: Object.entries(readJobs()).map(([k, e]) => ({ step: e.meta?.kind, target: e.meta?.target, item: e.meta?.item, tries: e.tries, ageMin: Math.round((Date.now() - e.first) / 60000), stuck: e.stuck?.reason })).sort((a, b) => Number(!!b.stuck) - Number(!!a.stuck) || b.ageMin - a.ageMin), equips: planEquips(value.rows), ranking: order.slice(0, 12).map((r) => ({ character: r.row.character, slot: r.row.slot, item: r.row.item, gain: Math.round(r.gain * 100) / 100, cost: r.cost == null ? null : Math.round(r.cost), priority: r.priority })), merchant: planMerchant(order.map((r) => r.row), live, dec, value.shopping, { maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS, bidPrice: (value as { bidPrice?: (item: string) => { price: number; why: string } | null }).bidPrice, shopSells: (value as { shopSells?: (item: string) => boolean }).shopSells }) }));
         } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }

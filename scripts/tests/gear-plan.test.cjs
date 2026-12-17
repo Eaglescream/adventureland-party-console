@@ -174,3 +174,17 @@ test('Dienst: speichert atomar, ueberlebt Neustart, legt Sicherung an, lehnt Feh
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'gear-plans.json'), 'utf8')).plans.length, 3);
   fs.rmSync(data, { recursive: true, force: true });
 });
+
+test('Farm-Einstellungen v2: Standardwerte, Grenzen und Muell (Risiko, Markt-Budget, Spotmodus)', () => {
+  const d = defaultSettings().farm;
+  assert.equal(d.safeHours, 8); assert.equal(d.cheapHours, 1); assert.deepEqual(d.riskOverrides, {});
+  assert.equal(d.buyBudgetPct, 5); assert.equal(d.buyPriceFactor, 1.25); assert.equal(d.spotMode, 'auto');
+  const r = apply(defaultSettings(), { action: 'farm', patch: { safeHours: 12, cheapHours: 0.5, buyBudgetPct: 10, buyPriceFactor: 1.1, spotMode: 'aoe', riskOverrides: { fury: 'safe', coat: 'cheap', x: 'boese' } } }).settings.farm;
+  assert.equal(r.safeHours, 12); assert.equal(r.cheapHours, 0.5); assert.equal(r.buyBudgetPct, 10); assert.equal(r.buyPriceFactor, 1.1); assert.equal(r.spotMode, 'aoe');
+  assert.deepEqual(r.riskOverrides, { fury: 'safe', coat: 'cheap' });
+  const bad = apply(defaultSettings(), { action: 'farm', patch: { safeHours: -1, cheapHours: 99, buyBudgetPct: 500, buyPriceFactor: 0.5, spotMode: 'x', riskOverrides: 'x' } }).settings.farm;
+  assert.equal(bad.safeHours, 8); assert.equal(bad.cheapHours, 1); assert.equal(bad.buyBudgetPct, 5); assert.equal(bad.buyPriceFactor, 1.25); assert.equal(bad.spotMode, 'auto'); assert.deepEqual(bad.riskOverrides, {});
+  // cheapHours muss unter safeHours bleiben
+  const mix = apply(defaultSettings(), { action: 'farm', patch: { safeHours: 2, cheapHours: 3 } }).settings.farm;
+  assert.ok(mix.cheapHours < mix.safeHours);
+});
