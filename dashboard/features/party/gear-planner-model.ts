@@ -38,9 +38,15 @@ export interface GearPlan {
 export interface Issue { slot?: SlotKey; severity: "error" | "warning"; message: string }
 export interface Assignment { character: string; planId: string; overrides?: Partial<Record<SlotKey, SlotWish | null>> }
 export interface PlanEntry { plan: GearPlan; issues: Issue[] }
+export type RiskClass = "safe" | "normal" | "cheap";
+export interface FarmConfig {
+  enabled: boolean; dryRun: boolean; allowRisky: boolean; allowBuy: boolean; autoEquip: boolean; autoMerchant: boolean;
+  maxHoursPerItem: number; safeHours: number; cheapHours: number; riskOverrides: Record<string, RiskClass>;
+  buyBudgetPct: number; buyPriceFactor: number; spotMode: "auto" | "aoe" | "single"; pin?: string;
+}
 export interface GearData {
   presets: PlanEntry[]; plans: PlanEntry[]; assignments: Assignment[];
-  farm: { enabled: boolean; dryRun: boolean };
+  farm: FarmConfig;
   result?: unknown;
 }
 export interface CharacterInfo { name: string; ctype: string; level: number; slots: Partial<Record<SlotKey, { name: string; level: number }>> }

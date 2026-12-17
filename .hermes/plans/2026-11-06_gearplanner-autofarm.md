@@ -397,3 +397,8 @@ Stand der Einstellungen (`data/gear-plans.json`): `farm.enabled: false`, `autoMe
 - **F Scharfschalten**: Trockenlauf ueber einen Tag, dann kurzer Live-Test mit Selbstende, dann Freigabe.
 
 Reihenfolge: A, D (damit B/C Einstellungen haben), B, C, E, F. Jede Auslieferung braucht Host-Neustart (Dienstcode) oder Dashboard-Build.
+
+### 18.4 Stand 2026-12-17 (Commits)
+- A Sicherheitsklassen: 1886404. D Backend-Einstellungen: 0490487. B Kaufauftraege mit Preisgrenze und Budget: 54a6ce0 (Direktkauf an fremden Staenden bewusst NICHT automatisiert). C Spotwahl AOE/Single: f542e6e.
+- D/E Dashboard: Einstellungskarte `gear-farm-settings.tsx` im Gear-Dialog (rechte Spalte), `FarmConfig`-Typ im Modell. Typecheck und oxlint fuer die neuen Dateien sauber. NICHT im Browser geprueft; Auslieferung nur zusammen mit Host-Neustart (altes Backend kennt die neuen Felder nicht).
+- Offen: Optik des Dialogs im Browser pruefen und feinschleifen; F (Trockenlauf einen Tag, dann Live-Test); Glueckslot-Pflicht fuer sichere Teile (shared.js); Direktkauf-Automatik.

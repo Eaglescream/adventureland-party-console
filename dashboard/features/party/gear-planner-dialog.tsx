@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SpriteCrop } from "./sprite-crop";
 import { GearBlockedMobs } from "./gear-blocked-mobs";
+import { GearFarmSettings } from "./gear-farm-settings";
 import {
   DOLL_ORDER, SLOT_KEYS, SLOT_LABEL, SLOT_TYPES, callGear, effectiveWish, slotState,
   fetchNeeds, formatHours, type NeedsData, type CatalogEntry, type CharacterInfo, type GearData, type GearPlan, type Issue, type SlotKey, type SlotState, type SlotWish,
@@ -257,7 +258,7 @@ export function GearPlannerDialog({ open, onOpenChange, characters, catalog }: {
                   </div>
                 )}
               </div>
-              <p className="mt-3 text-[11px] text-emerald-100/40">The automatic farm and auto-equip come in the next steps.</p>
+              <GearFarmSettings farm={data.farm} catalog={catalog} onChanged={(farm) => setData((cur) => (cur ? { ...cur, farm } : cur))} />
             </div>
           </div>
         )}
