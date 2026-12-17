@@ -1,5 +1,5 @@
 // Vorlagen aus dem AL Data Explorer (E4gle, 2026-11-06), bereinigt: Duplikat entfernt, Priest-classKey korrigiert.
-// 2026-12-16: Mage (4), Priest (3) und Rogue (3 Stufen) durch E4gles aktualisierte Loadouts ersetzt (ohne Elixir, den der Planer nicht kennt); Ranger, Warrior, Paladin folgen.
+// 2026-12-16: Mage (4), Priest (3), Rogue (3), Warrior (5) und Ranger (5) durch E4gles aktualisierte Loadouts ersetzt (ohne Elixir, den der Planer nicht kennt); Paladin folgt.
 // Presets sind schreibgeschuetzt; jede Anpassung entsteht als Kopie (source: "user").
 import type { GearPlan } from "./types.ts";
 
@@ -78,7 +78,7 @@ const raw = {
    }
   }
  },
- "Mage_SingleTarget": {
+ "Mage_Single_Target": {
   "classKey": "mage",
   "level": 1,
   "gear": {
@@ -436,7 +436,7 @@ const raw = {
    }
   }
  },
- "Priest_EndGame": {
+ "Priest_End_Game": {
   "classKey": "priest",
   "level": 1,
   "gear": {
@@ -653,7 +653,7 @@ const raw = {
    }
   }
  },
- "Rogue_EndGame": {
+ "Rogue_End_Game": {
   "classKey": "rogue",
   "level": 1,
   "gear": {
@@ -702,8 +702,8 @@ const raw = {
     "level": 5
    },
    "amulet": {
-    "name": "gloampendant",
-    "level": 2
+    "name": "mpxamulet",
+    "level": 1
    },
    "cape": {
     "name": "ecape",
@@ -724,29 +724,394 @@ const raw = {
    }
   }
  },
+ "Warrior_Beginner": {
+  "classKey": "warrior",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "helmet",
+    "level": 6,
+    "stat_type": "str"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 6,
+    "stat_type": "str"
+   },
+   "pants": {
+    "name": "pants",
+    "level": 6,
+    "stat_type": "str"
+   },
+   "shoes": {
+    "name": "shoes",
+    "level": 6,
+    "stat_type": "str"
+   },
+   "gloves": {
+    "name": "gloves",
+    "level": 6,
+    "stat_type": "str"
+   },
+   "ring1": {
+    "name": "strring",
+    "level": 2
+   },
+   "ring2": {
+    "name": "strring",
+    "level": 2
+   },
+   "belt": {
+    "name": "strbelt",
+    "level": 1
+   },
+   "earring1": {
+    "name": "strearring",
+    "level": 1
+   },
+   "earring2": {
+    "name": "strearring",
+    "level": 1
+   },
+   "amulet": {
+    "name": "stramulet",
+    "level": 2
+   },
+   "cape": {
+    "name": "cape",
+    "level": 4,
+    "stat_type": "str"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 0
+   },
+   "mainhand": {
+    "name": "fireblade",
+    "level": 5
+   },
+   "offhand": {
+    "name": "fireblade",
+    "level": 5
+   }
+  }
+ },
+ "Warrior_Single_Target_Mid_Game": {
+  "classKey": "warrior",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 4,
+    "stat_type": "str"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "pants": {
+    "name": "pants",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 8,
+    "stat_type": "str"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 5,
+    "stat_type": "str"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "belt": {
+    "name": "strbelt",
+    "level": 4
+   },
+   "earring1": {
+    "name": "strearring",
+    "level": 4
+   },
+   "earring2": {
+    "name": "strearring",
+    "level": 4
+   },
+   "amulet": {
+    "name": "stramulet",
+    "level": 4
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 7,
+    "stat_type": "str"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 2
+   },
+   "mainhand": {
+    "name": "fireblade",
+    "level": 9
+   },
+   "offhand": {
+    "name": "fireblade",
+    "level": 9
+   }
+  }
+ },
+ "Warrior_AOE_Mid_Game": {
+  "classKey": "warrior",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 4,
+    "stat_type": "str"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "pants": {
+    "name": "pants",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 5,
+    "stat_type": "str"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "belt": {
+    "name": "strbelt",
+    "level": 4
+   },
+   "earring1": {
+    "name": "strearring",
+    "level": 4
+   },
+   "earring2": {
+    "name": "strearring",
+    "level": 4
+   },
+   "amulet": {
+    "name": "stramulet",
+    "level": 4
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 7,
+    "stat_type": "str"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 2
+   },
+   "mainhand": {
+    "name": "vhammer",
+    "level": 7
+   },
+   "offhand": {
+    "name": "ololipop",
+    "level": 9
+   }
+  }
+ },
+ "Warrior_Single_Target_End_Game": {
+  "classKey": "warrior",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 10,
+    "stat_type": "str"
+   },
+   "pants": {
+    "name": "fallen",
+    "level": 8,
+    "stat_type": "str"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 10,
+    "stat_type": "str"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "belt": {
+    "name": "strbelt",
+    "level": 5
+   },
+   "earring1": {
+    "name": "cearring",
+    "level": 5
+   },
+   "earring2": {
+    "name": "cearring",
+    "level": 5
+   },
+   "amulet": {
+    "name": "stramulet",
+    "level": 5
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 3
+   },
+   "mainhand": {
+    "name": "fireblade",
+    "level": 10
+   },
+   "offhand": {
+    "name": "fireblade",
+    "level": 10
+   }
+  }
+ },
+ "Warrior_AOE_End_Game": {
+  "classKey": "warrior",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 10,
+    "stat_type": "str"
+   },
+   "pants": {
+    "name": "fallen",
+    "level": 8,
+    "stat_type": "str"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 10,
+    "stat_type": "str"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "belt": {
+    "name": "strbelt",
+    "level": 5
+   },
+   "earring1": {
+    "name": "cearring",
+    "level": 5
+   },
+   "earring2": {
+    "name": "cearring",
+    "level": 5
+   },
+   "amulet": {
+    "name": "stramulet",
+    "level": 5
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 9,
+    "stat_type": "str"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 3
+   },
+   "mainhand": {
+    "name": "vhammer",
+    "level": 9
+   },
+   "offhand": {
+    "name": "ololipop",
+    "level": 10
+   }
+  }
+ },
  "Ranger_Beginner": {
   "classKey": "ranger",
   "level": 1,
   "gear": {
    "helmet": {
     "name": "helmet",
-    "level": 6
+    "level": 6,
+    "stat_type": "dex"
    },
    "chest": {
     "name": "coat",
-    "level": 6
+    "level": 6,
+    "stat_type": "dex"
    },
    "pants": {
     "name": "pants",
-    "level": 6
+    "level": 6,
+    "stat_type": "dex"
    },
    "shoes": {
     "name": "shoes",
-    "level": 6
+    "level": 6,
+    "stat_type": "dex"
    },
    "gloves": {
     "name": "gloves",
-    "level": 6
+    "level": 6,
+    "stat_type": "dex"
    },
    "ring1": {
     "name": "dexring",
@@ -774,7 +1139,8 @@ const raw = {
    },
    "cape": {
     "name": "cape",
-    "level": 4
+    "level": 4,
+    "stat_type": "dex"
    },
    "orb": {
     "name": "cave_loaded_die",
@@ -790,95 +1156,34 @@ const raw = {
    }
   }
  },
- "Warrior_Beginner": {
-  "classKey": "warrior",
-  "level": 1,
-  "gear": {
-   "helmet": {
-    "name": "helmet",
-    "level": 6
-   },
-   "chest": {
-    "name": "coat",
-    "level": 6
-   },
-   "pants": {
-    "name": "pants",
-    "level": 6
-   },
-   "shoes": {
-    "name": "shoes",
-    "level": 6
-   },
-   "gloves": {
-    "name": "gloves",
-    "level": 6
-   },
-   "ring1": {
-    "name": "strring",
-    "level": 2
-   },
-   "ring2": {
-    "name": "strring",
-    "level": 2
-   },
-   "belt": {
-    "name": "strbelt",
-    "level": 1
-   },
-   "earring1": {
-    "name": "strearring",
-    "level": 1
-   },
-   "earring2": {
-    "name": "strearring",
-    "level": 1
-   },
-   "amulet": {
-    "name": "stramulet",
-    "level": 2
-   },
-   "cape": {
-    "name": "cape",
-    "level": 4
-   },
-   "orb": {
-    "name": "cave_loaded_die",
-    "level": 0
-   },
-   "mainhand": {
-    "name": "fireblade",
-    "level": 5
-   },
-   "offhand": {
-    "name": "fireblade",
-    "level": 5
-   }
-  }
- },
- "Ranger_MidGame": {
+ "Ranger_Single_Target_Mid_Game": {
   "classKey": "ranger",
   "level": 1,
   "gear": {
    "helmet": {
     "name": "fury",
-    "level": 4
+    "level": 5,
+    "stat_type": "dex"
    },
    "chest": {
     "name": "coat",
-    "level": 9
+    "level": 9,
+    "stat_type": "dex"
    },
    "pants": {
     "name": "pants",
-    "level": 9
+    "level": 9,
+    "stat_type": "dex"
    },
    "shoes": {
     "name": "wingedboots",
-    "level": 9
+    "level": 9,
+    "stat_type": "dex"
    },
    "gloves": {
     "name": "supermittens",
-    "level": 5
+    "level": 5,
+    "stat_type": "dex"
    },
    "ring1": {
     "name": "suckerpunch",
@@ -906,7 +1211,8 @@ const raw = {
    },
    "cape": {
     "name": "ecape",
-    "level": 7
+    "level": 7,
+    "stat_type": "dex"
    },
    "orb": {
     "name": "cave_loaded_die",
@@ -922,29 +1228,34 @@ const raw = {
    }
   }
  },
- "Warrior_MidGame": {
-  "classKey": "warrior",
+ "Ranger_AOE_Mid_Game": {
+  "classKey": "ranger",
   "level": 1,
   "gear": {
    "helmet": {
     "name": "fury",
-    "level": 4
+    "level": 5,
+    "stat_type": "dex"
    },
    "chest": {
     "name": "coat",
-    "level": 9
+    "level": 9,
+    "stat_type": "dex"
    },
    "pants": {
     "name": "pants",
-    "level": 9
+    "level": 9,
+    "stat_type": "dex"
    },
    "shoes": {
     "name": "wingedboots",
-    "level": 8
+    "level": 9,
+    "stat_type": "dex"
    },
    "gloves": {
     "name": "supermittens",
-    "level": 5
+    "level": 5,
+    "stat_type": "dex"
    },
    "ring1": {
     "name": "suckerpunch",
@@ -955,35 +1266,178 @@ const raw = {
     "level": 1
    },
    "belt": {
-    "name": "strbelt",
-    "level": 1
+    "name": "dexbelt",
+    "level": 4
    },
    "earring1": {
-    "name": "strearring",
+    "name": "dexearring",
     "level": 4
    },
    "earring2": {
-    "name": "strearring",
+    "name": "dexearring",
     "level": 4
    },
    "amulet": {
-    "name": "stramulet",
+    "name": "dexamulet",
     "level": 4
    },
    "cape": {
     "name": "ecape",
-    "level": 7
+    "level": 7,
+    "stat_type": "dex"
    },
    "orb": {
     "name": "cave_loaded_die",
     "level": 2
    },
    "mainhand": {
-    "name": "fireblade",
+    "name": "pouchbow",
     "level": 9
    },
    "offhand": {
-    "name": "fireblade",
+    "name": "alloyquiver",
+    "level": 7
+   }
+  }
+ },
+ "Ranger_Single_Target_End_Game": {
+  "classKey": "ranger",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 10
+   },
+   "pants": {
+    "name": "pants",
+    "level": 10,
+    "stat_type": "dex"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 10,
+    "stat_type": "dex"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "belt": {
+    "name": "dexbelt",
+    "level": 5
+   },
+   "earring1": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "earring2": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "amulet": {
+    "name": "dexamulet",
+    "level": 5
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 3
+   },
+   "mainhand": {
+    "name": "firebow",
+    "level": 10
+   },
+   "offhand": {
+    "name": "t2quiver",
+    "level": 9
+   }
+  }
+ },
+ "Ranger_AOE_End_Game": {
+  "classKey": "ranger",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 10
+   },
+   "pants": {
+    "name": "pants",
+    "level": 10,
+    "stat_type": "dex"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 10,
+    "stat_type": "dex"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "belt": {
+    "name": "dexbelt",
+    "level": 5
+   },
+   "earring1": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "earring2": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "amulet": {
+    "name": "dexamulet",
+    "level": 5
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 3
+   },
+   "mainhand": {
+    "name": "pouchbow",
+    "level": 10
+   },
+   "offhand": {
+    "name": "alloyquiver",
     "level": 9
    }
   }

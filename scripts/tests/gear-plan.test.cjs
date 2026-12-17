@@ -20,8 +20,8 @@ const items = realItems();
 const fake = { helmet: { type: 'helmet' }, ring: { type: 'ring', upgrade: {}, class: ['rogue'] }, wbook: { type: 'source', compound: {} } };
 
 test('es gibt zehn Vorlagen mit eindeutigen IDs', () => {
-  assert.equal(PRESETS.length, 14);
-  assert.equal(new Set(PRESETS.map(p => p.id)).size, 14);
+  assert.equal(PRESETS.length, 20);
+  assert.equal(new Set(PRESETS.map(p => p.id)).size, 20);
   assert.ok(PRESETS.every(p => p.source === 'preset' && Object.keys(p.gear).length >= 13));
 });
 
@@ -160,7 +160,7 @@ test('Dienst: speichert atomar, ueberlebt Neustart, legt Sicherung an, lehnt Feh
   const svc = createGearService(root, data);
   assert.equal(await svc.handle({ method: 'GET' }, {}, '/anderer/pfad'), false);
   const first = await call(svc, 'GET');
-  assert.equal(first.body.presets.length, 14); assert.equal(first.body.plans.length, 0);
+  assert.equal(first.body.presets.length, 20); assert.equal(first.body.plans.length, 0);
   const imp = await call(svc, 'POST', { action: 'import', json: pasted });
   assert.equal(imp.body.result.imported.length, 3);
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'gear-plans.json'), 'utf8')).plans.length, 3);
