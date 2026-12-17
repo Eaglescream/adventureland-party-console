@@ -270,3 +270,20 @@ test('Weit unter dem Getragenen: ein Drop-Teil beim Haendler wird trotzdem hochg
   assert.equal(marks((i) => i === 'shoes').length, 1);
   assert.equal(marks(() => true).length, 0);
 });
+
+// ---- Sicherheitsklassen (Phase A): sichere Teile bekommen ihr Offering als Pflicht ----
+test('sicheres Teil: Offering-Regel ist Pflicht (required), normale bleiben optional',()=>{
+ const r=row('R','mainhand','upgrade','dexearring',7,'Bank items0',{want:9,worn:{name:'dexearring',level:7},steps:{kind:'upgrade',copies:1,scrollHours:0,feasible:true}});
+ const state=st({bankSnapshot:{packs:{items0:[null,{slot:1,item:{name:'dexearring',level:7}}]}}});
+ const v=(risk)=>()=>({ok:true,offering:'offeringx',risk,sure:false,options:[],best:{chance:0.22,cost:2e9,offering:'offeringx'},limit:9e12,reason:''});
+ const safe=planMerchant([r],state,v('safe'));
+ assert.equal(safe[0].kind,'rule');assert.equal(safe[0].rule.required,true);assert.equal(stepCommand(safe[0]).rule.required,true);assert.match(safe[0].why,/sicher/);
+ assert.equal(planMerchant([r],state,v('normal'))[0].rule.required,false);
+ assert.equal(planMerchant([r],state,v(undefined))[0].rule.required,false);
+});
+test('sicheres Teil beim Compound: Pflicht-Offering je Stufe',()=>{
+ const r=row('R','ring1','upgrade','dexearring',1,'Bank items0',{want:3,worn:{name:'dexearring',level:3},steps:{kind:'compound',copies:3,scrollHours:0,feasible:true}});
+ const dec=()=>({ok:true,offering:'offeringp',risk:'safe',sure:true,options:[],best:{chance:0.97,cost:1e6,offering:'offeringp'},limit:9e9,reason:''});
+ const s=planMerchant([r],st(),dec);
+ assert.ok(s.filter(x=>x.kind==='rule').every(x=>x.rule.required===true));
+});

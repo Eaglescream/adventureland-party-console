@@ -358,3 +358,42 @@ Neu: `runtime/gear-plan/{types,presets,validate,explorer-format,settings}.ts`, `
 API: `GET /eagle/gear-plan` liefert Vorlagen und eigene Plaene samt Pruefmeldungen, Zuordnungen und Farm-Einstellungen. `POST` nimmt `{action: savePlan|deletePlan|duplicate|assign|import|export|farm, ...}`; Fehler kommen als HTTP 400 mit `{error}`. Vorlagen sind schreibgeschuetzt. Import erkennt Duplikate (auch gegen vorhandene Plaene) und vergibt bei gleichem Namen mit anderem Inhalt ein Suffix.
 
 Befund aus den Spieldaten: `knifebelt` hat weder `upgrade` noch `compound`, das Vorlagen-Ziel +1 im Rogue-MidGame ist laut Daten (Version 18285) nicht erreichbar. Bleibt als Warnung stehen (Test haelt das fest); ob die Vorlage dort +0 sagen sollte, entscheidet E4gle.
+
+---
+
+## 18. Gear-Farm v2 - Lueckenanalyse und Phasen (2026-12-17, Anforderung E4gle)
+
+**Anforderung (woertlich zusammengefasst):** Ein funktionierender Gear-Farm, der (1) Items automatisch auf die gewuenschte Stufe bringt, (2) "smart": teure und seltene Items SICHER, billige so guenstig wie moeglich, ggf. mit zwei Itemsets, (3) mit dem richtigen Stat-Scroll upgradet, (4) automatisch ausruestet, (5) auf dem Markt automatisch kauft oder vorbestellt, zu sinnvollen Preisen ("nicht pleite gehen"), (6) benoetigte Items selbst farmt, Spotwahl nach Droprate und Gruppen-Killgeschwindigkeit, AOE oder Single Target, (7) ein passendes Einstellungsmenue, (8) die Gear-Oberflaeche aufhuebscht.
+
+### 18.1 Ist-Stand je Punkt (aus dem Code, nicht aus der Erinnerung)
+
+Stand der Einstellungen (`data/gear-plans.json`): `farm.enabled: false`, `autoMerchant: true`, `autoEquip: true`, `allowBuy: true`, `pin: crab`. Letzter Eintrag im Auftragsbuch `data/gear-jobs.json`: 11.11.2026. Der Farm laeuft also seit Wochen nicht; die Planung (`/eagle/gear-needs`) laeuft.
+
+| # | Punkt | Stand | Beleg |
+|---|---|---|---|
+| 1 | Auf Zielstufe bringen | gebaut | `merchant.ts`: `upgradeMark`, `upgradeRule` (Auto-Upgrade +0 bis Zielstufe), `compound` (Auto-Compound), bis +5 in einem Zug, darueber Stufe fuer Stufe |
+| 2 | Smart / sicher | teilweise | `worth.ts` `decideStep` minimiert erwartete Kosten je Erfolg inklusive Verlustwert und waehlt je Stufe das Offering; `SAFE_CHANCE` 0,9. Es fehlt eine harte Sicherheitsklasse fuer unersetzliche Teile (nicht Erwartungswert, sondern Mindestchance) und die Nutzung des Glueckslots mit billigem Probeset |
+| 3 | Stat-Scroll | gebaut | `merchant.ts` Schritt `stat` (Plan-`stat_type`, sonst Hauptattribut der Klasse), erst wenn das Teil nicht mehr hochgestuft wird |
+| 4 | Ausruesten | gebaut | `equip.ts`, `autoEquip`; offen ist nur der Live-Nachweis |
+| 5 | Markt kaufen / vorbestellen | teilweise | WTB-Auftraege (`bid`, `bidPrice`, `BID_MAX_QTY`) existieren; `market-buy.ts` rechnet Direktkaeufe nur als Route, "kauft nicht selbst an fremden Staenden". Es fehlt der Kauf selbst, ein Tages-Goldbudget und die Preisgrenze gegen den Medianpreis |
+| 6 | Farmen, Spotwahl | teilweise | `farm.ts` waehlt "schwaechste zuerst" (Angriff, dann HP); `sources.ts`/`rates.ts`/`kills.ts` kennen Dropraten und gemessene Kills/h. Es fehlt: Spotwertung nach Teile pro Stunde, und AOE gegen Single Target (die Gruppe tauscht Skills, Fan/Cleave/Burst, das Modell kennt nur eine Killrate je Monster) |
+| 7 | Einstellungen | schmal | `gear-farm-toggle.tsx` + wenige Schalter in `gear-planner-dialog.tsx`; es gibt kein eigenes Einstellungsmenue (Budgets, Sicherheitsklassen, Spotmodus) |
+| 8 | Oberflaeche | offen | Dialog funktioniert, Optik nicht an den Rest angepasst |
+
+### 18.2 Entscheidungen (selbst getroffen, von E4gle aenderbar)
+
+- **E1 Sicherheitsklassen je Teil** statt eines Schalters: `safe` (unersetzlich oder Wert > 20 % des Tages-Goldbudgets, Mindestchance 95 %, immer bestes Offering, Fehlschlag nie durch Weiterlaufen "ausgesessen"), `normal` (Erwartungskosten minimieren, wie jetzt), `cheap` (nur ohne Offering, Mindestzahl Reserveteile). Die Klasse folgt automatisch aus Ersatzwert und Seltenheit, ist im Plan je Slot ueberschreibbar.
+- **E2 Zwei Itemsets:** Ich lese E4gles Tipp als "Glueckslot-Suche mit billigem Probeteil". Das gibt es schon fuer die Auto-Upgrades (`luckyUpgradeSlots`, Log "lucky-slot search"). Hier wird nachgezogen, dass `safe`-Teile nur in einem bestaetigten Gluecksslot laufen. Rueckfrage an E4gle, ob das gemeint war.
+- **E3 Kaufen:** Nur mit Tages-Goldbudget (Standard 5 % des Bankgolds), Einzelpreisgrenze Medianpreis x 1,25, Protokoll jeder Entscheidung, Trockenlauf zuerst. Kein Kauf bei Phantasiepreisen (bestehende `MAX_REAL_PRICE`).
+- **E5 Spotwahl:** Wert = (Teile pro Stunde) / Bedarf, Teile pro Stunde = Droprate x Luck x Wuerfler x Kills/h; Kills/h aus Messung je Skill-Modus (AOE oder Single), Sicherheit als Tor wie bisher. "Schwaechste zuerst" bleibt als Gleichstandsregel, nicht mehr als Hauptkriterium.
+
+### 18.3 Phasen (je Phase: Test rot ohne Aenderung, gruen mit, Commit; Auslieferung nur mit Nutzer-Okay)
+
+- **A Sicherheitsklassen** (`worth.ts`, `merchant.ts`, Tests, Anzeige der Klasse je Zeile). Rein, kein Spieleingriff.
+- **B Markt-Einkauf** (`market-buy.ts` + Dienst, Budget, Preisgrenze, Protokoll, Trockenlauf).
+- **C Spotwertung** (Teile/h, AOE/Single, Messung je Skill-Modus; `farm.ts`, `rates.ts`).
+- **D Einstellungsmenue** (neue Karte im Dialog, Felder in `FarmSettings`, Validierung).
+- **E Oberflaeche** (Optik an Catalog/Bestiary/Skills angleichen).
+- **F Scharfschalten**: Trockenlauf ueber einen Tag, dann kurzer Live-Test mit Selbstende, dann Freigabe.
+
+Reihenfolge: A, D (damit B/C Einstellungen haben), B, C, E, F. Jede Auslieferung braucht Host-Neustart (Dienstcode) oder Dashboard-Build.

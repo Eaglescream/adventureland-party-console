@@ -32,7 +32,22 @@ export function stepChance(tables: Pick<LevelTables, "upgrades" | "compounds" | 
 }
 
 export interface Option { offering: OfferingId | null; chance: number; /** Erwartete Kosten je gelungener Stufe in Gold. */ cost: number }
-export interface Decision { ok: boolean; offering: OfferingId | null; options: Option[]; best: Option | null; limit: number | null; reason: string }
+
+/** Sicherheitsklasse eines Teils. sicher: teuer oder selten, die hoechste bezahlbare Chance zaehlt, das Offering ist Pflicht.
+ *  normal: billigste Variante je Erfolg. billig: nie ein Offering, so guenstig wie moeglich. */
+export type RiskClass = "safe" | "normal" | "cheap";
+/** Wert in Stunden Goldeinnahmen: ab SAFE_HOURS gilt ein Teil als teuer, unter CHEAP_HOURS als billig. */
+export const SAFE_HOURS = 8, CHEAP_HOURS = 1;
+/** Ab dieser Chance meldet die Entscheidung `sure` (rein zur Anzeige; keine Ablehnung darunter, hohe Stufen erreichen sie nie). */
+export const SURE_CHANCE = 0.95;
+export function riskClass(value: number | null, goldPerHour: number, override?: RiskClass): RiskClass {
+  if (override) return override;
+  if (value == null || !(goldPerHour > 0)) return "normal";
+  const hours = value / goldPerHour;
+  return hours >= SAFE_HOURS ? "safe" : hours < CHEAP_HOURS ? "cheap" : "normal";
+}
+
+export interface Decision { ok: boolean; offering: OfferingId | null; options: Option[]; best: Option | null; limit: number | null; reason: string; risk: RiskClass; sure: boolean }
 
 export interface WorthInput {
   tables: Pick<LevelTables, "upgrades" | "compounds" | "grades" | "kind" | "scrollGold">;
@@ -47,17 +62,21 @@ export interface WorthInput {
   stock?: Partial<Record<OfferingId, number>>;
   /** Gold, das eine Stufe hoechstens kosten darf, wenn kein Marktvergleich besteht. */
   budget: number;
+  /** Gruppen-Einnahmen in Gold je Stunde: damit wird der Wert des Teils in die Risikoklasse uebersetzt. Fehlt sie, gilt "normal". */
+  goldPerHour?: number;
+  /** Feste Risikoklasse (Einstellung je Teil/Slot); schlaegt die automatische Einstufung. */
+  risk?: RiskClass;
 }
 
 /** Erwartete Kosten je Erfolg: (Rolle + Offering) / p + (1 - p) / p * Wert der verlorenen Teile. */
 export function decideStep(input: WorthInput): Decision {
   const { tables, item, level } = input;
   const kind = tables.kind(item);
-  if (!kind) return { ok: false, offering: null, options: [], best: null, limit: null, reason: "Teil ist weder upgrade- noch compoundbar" };
+  if (!kind) return { ok: false, offering: null, options: [], best: null, limit: null, reason: "Teil ist weder upgrade- noch compoundbar", risk: "normal", sure: false };
   const m = kind === "compound" ? 3 : 1;
   const scroll = tables.scrollGold(kind, gradeAt(tables.grades(item), level));
   const from = input.value(level);
-  if (scroll == null || from == null) return { ok: false, offering: null, options: [], best: null, limit: null, reason: "Kein Preis fuer Rolle oder Teil bekannt" };
+  if (scroll == null || from == null) return { ok: false, offering: null, options: [], best: null, limit: null, reason: "Kein Preis fuer Rolle oder Teil bekannt", risk: input.risk ?? "normal", sure: false };
   const options: Option[] = [];
   for (const offering of [null, ...OFFERING_IDS] as (OfferingId | null)[]) {
     if (offering && (input.stock?.[offering] ?? 1) <= 0) continue;
@@ -66,12 +85,26 @@ export function decideStep(input: WorthInput): Decision {
     if (price == null || !p) continue;
     options.push({ offering, chance: p, cost: (scroll + price) / p + ((1 - p) / p) * m * from });
   }
-  if (!options.length) return { ok: false, offering: null, options, best: null, limit: null, reason: "Keine Chance berechenbar" };
-  const best = options.reduce((a, b) => (b.cost < a.cost ? b : a));
+  const risk = riskClass(from, input.goldPerHour ?? 0, input.risk);
+  if (!options.length) return { ok: false, offering: null, options, best: null, limit: null, reason: "Keine Chance berechenbar", risk, sure: false };
+  const cheapest = (list: Option[]) => list.reduce((a, b) => (b.cost < a.cost ? b : a));
   // Marktvergleich nur mit echten Preisen beider Stufen; ein aus Herstellkosten gerechneter Wert wuerde sich selbst vergleichen.
   const mFrom = input.marketValue?.(level) ?? null, mTo = input.marketValue?.(level + 1) ?? null;
   const market = mFrom != null && mTo != null ? mTo - mFrom : null;
   const limit = market != null && market > 0 ? Math.min(market, input.budget) : input.budget;
+  let best: Option;
+  if (risk === "cheap") {
+    // Billige Teile bekommen nie ein Offering (sofern es die Variante ohne gibt): ein Fehlschlag kostet fast nichts.
+    const plain = options.filter((o) => o.offering === null);
+    best = cheapest(plain.length ? plain : options);
+  } else if (risk === "safe") {
+    // Teure/seltene Teile: unter den bezahlbaren Varianten gewinnt die hoechste Chance (bei Gleichstand die billigere).
+    // Ist keine bezahlbar, gilt die billigste und damit dieselbe Ablehnung wie bei "normal".
+    const affordable = options.filter((o) => o.cost <= limit);
+    best = affordable.length ? affordable.reduce((a, b) => (b.chance > a.chance || (b.chance === a.chance && b.cost < a.cost) ? b : a)) : cheapest(options);
+  } else best = cheapest(options);
   const ok = best.cost <= limit;
-  return { ok, offering: best.offering, options, best, limit, reason: ok ? "lohnt sich" : `Erwartete Kosten ${Math.round(best.cost).toLocaleString("de-DE")} Gold liegen ueber ${Math.round(limit).toLocaleString("de-DE")}` };
+  const sure = best.chance >= SURE_CHANCE;
+  const pct = Math.round(best.chance * 100);
+  return { ok, offering: best.offering, options, best, limit, risk, sure, reason: ok ? (risk === "safe" ? `lohnt sich (sicher, Chance ${pct} %)` : "lohnt sich") : `Erwartete Kosten ${Math.round(best.cost).toLocaleString("de-DE")} Gold liegen ueber ${Math.round(limit).toLocaleString("de-DE")}` };
 }

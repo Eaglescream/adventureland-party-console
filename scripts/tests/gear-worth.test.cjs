@@ -28,3 +28,42 @@ test('Ohne echten Marktpreis gilt das Budget, nicht der aus Herstellkosten gerec
  const d=decideStep(input({value:l=>({7:20e6,8:21e6})[l]??null}));
  assert.equal(d.limit,100e6);
 });
+
+// ---- Sicherheitsklassen (Phase A) ----
+const {riskClass,SURE_CHANCE}=require('../../runtime/gear-plan/worth.ts');
+test('Risikoklasse folgt dem Wert in Stunden Goldeinnahmen; ohne Goldrate oder Wert bleibt es normal, ein Override gewinnt',()=>{
+ const gph=3.8e6;
+ assert.equal(riskClass(40e6,gph),'safe');   // ca. 10,5 h
+ assert.equal(riskClass(2e6,gph),'cheap');   // unter 1 h
+ assert.equal(riskClass(10e6,gph),'normal'); // ca. 2,6 h
+ assert.equal(riskClass(40e6,0),'normal');assert.equal(riskClass(null,gph),'normal');
+ assert.equal(riskClass(2e6,gph,'safe'),'safe');assert.equal(riskClass(40e6,gph,'cheap'),'cheap');
+});
+const rich=(o={})=>input({value:l=>({7:400e6,8:800e6})[l]??null,budget:1e12,stock:{offeringp:6,offering:4,offeringx:2},...o});
+test('sicher: unter den bezahlbaren Varianten gewinnt die hoechste Chance, normal nimmt die billigste je Erfolg',()=>{
+ const normal=decideStep(rich());
+ const safe=decideStep(rich({risk:'safe'}));
+ assert.equal(normal.offering,'offering');
+ assert.equal(safe.offering,'offeringx');
+ assert.equal(safe.risk,'safe');assert.ok(safe.best.chance>normal.best.chance);
+ assert.equal(safe.sure,false); // +7 -> +8 erreicht auch mit dem besten Offering keine 95 %
+ assert.ok(SURE_CHANCE===0.95);
+});
+test('sicher: ist keine Variante bezahlbar, gilt dieselbe Ablehnung wie bei normal (kein Blankoscheck)',()=>{
+ const safe=decideStep(rich({risk:'safe',budget:1e6}));
+ assert.equal(safe.ok,false);assert.match(safe.reason,/ueber/);
+});
+test('sicher ohne Goldrate wird nicht erkannt; mit Goldrate und teurem Teil automatisch',()=>{
+ assert.equal(decideStep(rich()).risk,'normal');
+ assert.equal(decideStep(rich({goldPerHour:3.8e6})).risk,'safe');
+ assert.equal(decideStep(rich({goldPerHour:3.8e6})).offering,'offeringx');
+});
+test('billig: nie ein Offering, auch wenn es rechnerisch laeuft; sicher meldet sure bei echter 95-%-Chance',()=>{
+ assert.equal(decideStep(rich({risk:'cheap'})).offering,null);
+ assert.equal(decideStep(rich({risk:'cheap'})).risk,'cheap');
+ // Stufe mit 98 % Grundchance: schon ohne Offering sicher, das Flag sure kommt mit
+ const easyTables=tables({upgrades:{0:{1:0.98},1:{1:0.98},2:{1:0.98},3:{1:0.98}}});
+ const easy=decideStep(input({tables:easyTables,item:'dagger',level:0,value:l=>({0:300e6,1:500e6})[l]??null,budget:1e12,risk:'safe'}));
+ assert.ok(easy.best.chance>=SURE_CHANCE);assert.equal(easy.sure,true);assert.equal(easy.risk,'safe');
+ const hard=decideStep(rich({risk:'safe'}));assert.equal(hard.sure,false);
+});

@@ -9,7 +9,7 @@ export type MerchantStep =
   | { kind: "withdraw"; character: string; target: string; item: { name: string; level: number }; pack: string; slot: number; upgradeTiers?: number; why: string }
   | { kind: "give"; character: string; target: string; item: { name: string; level: number }; slot: number; why: string }
   | { kind: "compound"; character: string; target: string; item: { name: string; level: number }; targetTier: number; why: string }
-  | { kind: "rule"; character: string; target: string; rule: { name: string; floor: number; ceiling: number; offering: string; required: false }; why: string }
+  | { kind: "rule"; character: string; target: string; rule: { name: string; floor: number; ceiling: number; offering: string; required: boolean }; why: string }
   | { kind: "upgradeMark"; character: string; target: string; item: { name: string; level: number }; slot: number; tiers: number; why: string }
   | { kind: "upgradeRule"; character: string; target: string; item: { name: string; level: number }; tiers: number; quantity: number; why: string }
   | { kind: "upgradeRuleUpdate"; character: string; target: string; ruleKey: string; tiers: number; quantity?: number; why: string }
@@ -96,7 +96,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
         const covered = offeringRules.some((r) => r.name === row.item && Number(r.floor) <= l && Number(r.ceiling) >= l + 1) || buyMarked.has(`o:${row.item}@${l}`);
         if (!verdict?.ok || !verdict.offering || covered) continue;
         buyMarked.add(`o:${row.item}@${l}`);
-        out.push({ kind: "rule", character: merchant, target: row.character, rule: { name: row.item, floor: l, ceiling: l + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${row.item} +${l} -> +${l + 1}` });
+        out.push({ kind: "rule", character: merchant, target: row.character, rule: { name: row.item, floor: l, ceiling: l + 1, offering: verdict.offering, required: verdict.risk === "safe" }, why: `Offering ${verdict.offering} fuer ${row.item} +${l} -> +${l + 1}${verdict.risk === "safe" ? " (sicher: Offering ist Pflicht)" : ""}` });
       }
       const pending = ((state.purchases?.[merchant] || []) as AnyObj[]).filter((x) => x.name === row.item).length;
       const have = ((state.characters?.[merchant]?.items || []) as AnyObj[]).filter((e) => e && e.item?.name === row.item && (e.item.level ?? 0) === 0).length;
@@ -151,7 +151,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
         const rules: AnyObj[] = state.upgradeOfferingRules || [];
         const covered = rules.some((r) => r.name === name && Number(r.floor) <= level && Number(r.ceiling) >= level + 1);
         if (verdict?.offering && !covered && at?.where === "bank" && tiers > 0)
-          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: level, ceiling: level + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${name} +${level} -> +${level + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe)` });
+          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: level, ceiling: level + 1, offering: verdict.offering, required: verdict.risk === "safe" }, why: `Offering ${verdict.offering} fuer ${name} +${level} -> +${level + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe${verdict.risk === "safe" ? ", sicher: Pflicht" : ""})` });
         // Reserveteil liegt schon im Beutel des Haendlers: direkt zum Upgrade markieren (ohne den Umweg ueber die Bank).
         // Ein Teil, das weit unter dem Getragenen liegt (z. B. +0 gegen getragenes +7), wird nicht Stufe fuer Stufe bis dorthin hochgezogen:
         // die Versuche verbrauchen die Kaufteile, die der Laden-Pfad (Auto-Upgrade-Regel) fuer andere Charaktere braucht.
@@ -175,7 +175,7 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
           const covered = rules.some((r) => r.name === name && Number(r.floor) <= l && Number(r.ceiling) >= l + 1) || marked.has(`${name}@${l}`);
           if (!verdict?.ok || !verdict.offering || covered) continue;
           marked.add(`${name}@${l}`);
-          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: l, ceiling: l + 1, offering: verdict.offering, required: false }, why: `Offering ${verdict.offering} fuer ${name} +${l} -> +${l + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe)` });
+          out.push({ kind: "rule", character: merchant, target: row.character, rule: { name, floor: l, ceiling: l + 1, offering: verdict.offering, required: verdict.risk === "safe" }, why: `Offering ${verdict.offering} fuer ${name} +${l} -> +${l + 1} (Chance ${Math.round((verdict.best?.chance ?? 0) * 100)} %, ~${Math.round(verdict.best?.cost ?? 0).toLocaleString("de-DE")} Gold je Stufe${verdict.risk === "safe" ? ", sicher: Pflicht" : ""})` });
         }
         if (!(have && Number(have.targetTier) >= row.level) && !marked.has(name)) {
           marked.add(name);

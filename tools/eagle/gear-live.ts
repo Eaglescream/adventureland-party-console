@@ -258,5 +258,5 @@ export async function liveDecider(opts: { root: string; base: string; ledger: { 
     return m != null && k != null ? Math.min(m, k) : m ?? k;
   };
   const stock = (state.upgradeOfferingStock || {}) as Partial<Record<OfferingId, number>>;
-  return (item, level) => decideStep({ tables, item, level, offeringPrice, value: value(item), marketValue: listed(item), stock, budget: gold.value * opts.maxHoursPerItem });
+  return (item, level) => decideStep({ tables, item, level, offeringPrice, value: value(item), marketValue: listed(item), stock, budget: gold.value * opts.maxHoursPerItem, goldPerHour: gold.value });
 }
