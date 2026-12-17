@@ -188,3 +188,12 @@ test('Farm-Einstellungen v2: Standardwerte, Grenzen und Muell (Risiko, Markt-Bud
   const mix = apply(defaultSettings(), { action: 'farm', patch: { safeHours: 2, cheapHours: 3 } }).settings.farm;
   assert.ok(mix.cheapHours < mix.safeHours);
 });
+
+test('Uebungsmodus (dryRun): Farm, Ausruesten UND Haendler rueren nichts an', () => {
+  const { farmGate } = require('../../runtime/gear-plan/settings.ts');
+  const f = (o) => ({ ...defaultSettings().farm, enabled: true, autoMerchant: true, autoEquip: true, ...o });
+  assert.deepEqual(farmGate(f({ dryRun: true })), { drive: false, equip: false, merchant: false, show: true });
+  assert.deepEqual(farmGate(f({ dryRun: false })), { drive: true, equip: true, merchant: true, show: true });
+  assert.deepEqual(farmGate(f({ dryRun: false, autoMerchant: false, autoEquip: false })), { drive: true, equip: false, merchant: false, show: true });
+  assert.deepEqual(farmGate(f({ enabled: false, dryRun: false })), { drive: false, equip: false, merchant: false, show: false });
+});

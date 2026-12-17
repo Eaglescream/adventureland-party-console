@@ -10,6 +10,12 @@ export const DEFAULT_FARM: FarmSettings = {
   safeHours: 8, cheapHours: 1, riskOverrides: {}, buyBudgetPct: 5, buyPriceFactor: 1.25, spotMode: "auto",
 };
 
+/** Was die Gear farm tun darf. Uebungsmodus (dryRun) heisst: nichts bewegen, nichts kaufen, nichts upgraden, nichts anlegen - nur anzeigen. */
+export function farmGate(farm: FarmSettings): { drive: boolean; equip: boolean; merchant: boolean; show: boolean } {
+  const live = farm.enabled && !farm.dryRun;
+  return { drive: live, equip: live && farm.autoEquip, merchant: live && farm.autoMerchant, show: farm.enabled };
+}
+
 export function defaultSettings(): GearSettings {
   return { version: 1, plans: [], assignments: [], farm: { ...DEFAULT_FARM, riskOverrides: {} } };
 }

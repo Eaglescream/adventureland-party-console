@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, copyFileS
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import vm from "node:vm";
-import { apply, describe, normalizeSettings, type Action } from "../../runtime/gear-plan/settings.ts";
+import { apply, describe, farmGate, normalizeSettings, type Action } from "../../runtime/gear-plan/settings.ts";
 import type { GameItems } from "../../runtime/gear-plan/validate.ts";
 import type { Assignment, GearPlan, GearSettings } from "../../runtime/gear-plan/types.ts";
 import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
@@ -105,7 +105,7 @@ export function createGearService(root: string, data: string, port = 3010) {
   async function drive(urgent = false) {
     try {
       const farm = load().farm;
-      if (!farm.enabled || farm.dryRun) { rmSync(holdFile, { force: true }); return; }
+      if (!farmGate(farm).drive) { rmSync(holdFile, { force: true }); return; }
       const base = `http://127.0.0.1:${port}`;
       const needs = await computeNeeds();
       const decision = chooseFarmTarget(needs.shopping, { pin: farm.pin, maxHoursPerItem: farm.maxHoursPerItem, maxAttack: farm.allowRisky ? undefined : RISKY_ATTACK, exclude: blockedNow(), maxCraftRouteHours: CRAFT_ROUTE_CAP_HOURS });
@@ -159,7 +159,7 @@ export function createGearService(root: string, data: string, port = 3010) {
   async function equipDrive() {
     try {
       const farm = load().farm;
-      if (!farm.enabled || farm.dryRun || !farm.autoEquip) return;
+      if (!farmGate(farm).equip) return;
       const base = `http://127.0.0.1:${port}`;
       const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, any>;
       const now = Date.now();
@@ -183,7 +183,8 @@ export function createGearService(root: string, data: string, port = 3010) {
   async function merchantDrive() {
     try {
       const farm = load().farm;
-      if (!farm.enabled || !farm.autoMerchant) return;
+      // Uebungsmodus: der Haendler tut nichts (frueher lief er trotz dryRun live: Kaufauftrag, Verkaeufe, Upgrades).
+      if (!farmGate(farm).merchant) return;
       const base = `http://127.0.0.1:${port}`;
       const state = (await (await fetch(`${base}/party-api/state`)).json()) as Record<string, any>;
       const merchant = state.merchantCharacter as string | undefined;
