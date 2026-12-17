@@ -24,6 +24,8 @@ const SPECIAL_ITEMS: Record<string, string> = {
   mshield: "Event (Weihnachten)", supermittens: "Event (Weihnachten)",
   lmace: "Drop Dragold (Boss) oder Exchange-Belohnung",
   jacko: "Event (Halloween): Suessigkeiten-Tausch",
+  // Taeglicher Cave-of-Many-Dreams-Lauf (Angabe E4gle); der Spielcode begrenzt die Tagesausbeute auf events.dreams.amber_limit (36).
+  cave_amber: "Cave of Many Dreams (taeglicher Lauf), hoechstens 36 Amber je Tag",
 };
 let gameData: AnyObj | null = null;
 function loadG(root: string): AnyObj {

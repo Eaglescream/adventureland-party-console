@@ -187,6 +187,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       const needs: Record<string, number> = {};
       let craftNow = (recipe.items || []).length ? Infinity : 0;
       let feasible = true;
+      const missing: string[] = [];
       for (const [n, id, lvl] of recipe.items || []) {
         const need = n * qty;
         needs[id] = (needs[id] || 0) + need;
@@ -197,7 +198,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         const rest = need - have;
         if (rest <= 0) { parts.push(`${n}x ${id} (vorhanden)`); continue; }
         const sub = route(id, rest, depth + 1, left);
-        if (sub.kind === "none") { feasible = false; parts.push(`${n}x ${id}: ?`); continue; }
+        if (sub.kind === "none") { feasible = false; const known = input.special?.(id)?.text; const part = `${n}x ${id}: ${known ?? "?"}`; parts.push(part); missing.push(part); continue; }
         for (const [k, v] of Object.entries(sub.uses || {})) { left[k] = (left[k] || 0) - v; uses[k] = (uses[k] || 0) + v; }
         for (const [k, v] of Object.entries(sub.needs || {})) needs[k] = (needs[k] || 0) + v;
         hours += sub.hours;
@@ -207,7 +208,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       }
       if (recipe.quest) notes.push(`Quest-Rezept (${recipe.quest}), nur ueber den NPC`);
       if (feasible && hours < (best.kind === "market" && /^WTB/.test(best.text) ? best.hours * WTB_FACTOR : best.hours)) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
-      else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat ohne Quelle: ${parts.filter((x) => x.endsWith(": ?")).join(", ")}` };
+      else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat nicht farmbar: ${missing.join(", ")}` };
     }
     if (special && best.kind === "none") best = { ...NO_ROUTE, text: special.text };
     const season = input.seasonal?.(item);
