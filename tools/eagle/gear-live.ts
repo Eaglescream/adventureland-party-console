@@ -17,6 +17,8 @@ import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-pl
 
 type AnyObj = Record<string, any>;
 /** Teile ohne berechenbaren Farmweg (Angaben des Nutzers). */
+/** Tageslimits von Sonderwegen (Stueck je Tag): Cave Amber laut G.events.dreams.amber_limit. */
+const SPECIAL_PER_DAY: Record<string, number> = { cave_amber: 36 };
 const SPECIAL_ITEMS: Record<string, string> = {
   ecape: "Event (Ostern): Fluffy Blanket, Basket of Eggs",
   rabbitsfoot: "Exchange: 120 Lucky Coins (selten)",
@@ -149,7 +151,7 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
         tokens.push(`${n} ${G.items?.[token]?.name || token}${npc ? ` (${npc})` : ""}`);
       }
       if (!fixed && !tokens.length) return null;
-      return { text: [fixed, tokens.length ? `Tausch: ${tokens.join(", ")}` : null].filter(Boolean).join("; ") };
+      return { text: [fixed, tokens.length ? `Tausch: ${tokens.join(", ")}` : null].filter(Boolean).join("; "), ...(SPECIAL_PER_DAY[item] ? { perDay: SPECIAL_PER_DAY[item] } : {}) };
     },
     seasonal: (item) => (G.items?.[item]?.set === "holidays" ? "Saisonteil: nur zur Weihnachtszeit regulaer erhaeltlich, sonst Markt" : null),
     drops: (item) => (catalog.get(item)?.meta?.world?.drops || []) as DropRow[],

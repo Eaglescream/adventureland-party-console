@@ -48,7 +48,7 @@ export interface RouterInput {
   /** Saisonteile: Hinweis, wenn das Teil nur zeitweise erhaeltlich ist (z. B. Weihnachten), sonst null. */
   seasonal?: (item: string) => string | null;
   /** Teile, die es nur ueber Event, Dungeon, Exchange oder Hunt gibt: kein berechneter Farmweg, der Weg steht als Text. */
-  special?: (item: string) => { text: string } | null;
+  special?: (item: string) => { text: string; /** Tageslimit des Sonderwegs (Stueck je Tag): daraus folgen die Tage fuer den Bedarf. */ perDay?: number } | null;
   /** Gesperrte Monster (Tod beim Farmen, Sperrliste): sie zaehlen nicht als Quelle, die Route weicht auf das naechstbeste aus. */
   exclude?: (monsterId: string) => boolean;
   /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
@@ -198,7 +198,7 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         const rest = need - have;
         if (rest <= 0) { parts.push(`${n}x ${id} (vorhanden)`); continue; }
         const sub = route(id, rest, depth + 1, left);
-        if (sub.kind === "none") { feasible = false; const known = input.special?.(id)?.text; const part = `${n}x ${id}: ${known ?? "?"}`; parts.push(part); missing.push(part); continue; }
+        if (sub.kind === "none") { feasible = false; const sp = input.special?.(id); const days = sp?.perDay ? ` - Bedarf ${rest} Stueck = ${Math.ceil(rest / sp.perDay)} ${Math.ceil(rest / sp.perDay) === 1 ? "Tag" : "Tage"}` : ""; const part = `${n}x ${id}: ${sp ? sp.text + days : "?"}`; parts.push(part); missing.push(part); continue; }
         for (const [k, v] of Object.entries(sub.uses || {})) { left[k] = (left[k] || 0) - v; uses[k] = (uses[k] || 0) + v; }
         for (const [k, v] of Object.entries(sub.needs || {})) needs[k] = (needs[k] || 0) + v;
         hours += sub.hours;
