@@ -1,5 +1,5 @@
 // Vorlagen aus dem AL Data Explorer (E4gle, 2026-11-06), bereinigt: Duplikat entfernt, Priest-classKey korrigiert.
-// 2026-12-16: Mage (4 Stufen) und Priest (3 Stufen) durch E4gles aktualisierte Loadouts ersetzt (ohne Elixir, den der Planer nicht kennt); uebrige Klassen folgen.
+// 2026-12-16: Mage (4), Priest (3) und Rogue (3 Stufen) durch E4gles aktualisierte Loadouts ersetzt (ohne Elixir, den der Planer nicht kennt); Ranger, Warrior, Paladin folgen.
 // Presets sind schreibgeschuetzt; jede Anpassung entsteht als Kopie (source: "user").
 import type { GearPlan } from "./types.ts";
 
@@ -509,6 +509,221 @@ const raw = {
    }
   }
  },
+ "Rogue_Beginner": {
+  "classKey": "rogue",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "helmet",
+    "level": 6,
+    "stat_type": "dex"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 6,
+    "stat_type": "dex"
+   },
+   "pants": {
+    "name": "pants",
+    "level": 6,
+    "stat_type": "dex"
+   },
+   "shoes": {
+    "name": "shoes",
+    "level": 6,
+    "stat_type": "dex"
+   },
+   "gloves": {
+    "name": "gloves",
+    "level": 6,
+    "stat_type": "dex"
+   },
+   "ring1": {
+    "name": "dexring",
+    "level": 2
+   },
+   "ring2": {
+    "name": "dexring",
+    "level": 2
+   },
+   "belt": {
+    "name": "dexbelt",
+    "level": 1
+   },
+   "earring1": {
+    "name": "dexearring",
+    "level": 1
+   },
+   "earring2": {
+    "name": "dexearring",
+    "level": 1
+   },
+   "amulet": {
+    "name": "dexamulet",
+    "level": 2
+   },
+   "cape": {
+    "name": "cape",
+    "level": 4,
+    "stat_type": "dex"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 0
+   },
+   "mainhand": {
+    "name": "cclaw",
+    "level": 6
+   },
+   "offhand": {
+    "name": "cclaw",
+    "level": 6
+   }
+  }
+ },
+ "Rogue_MidGame": {
+  "classKey": "rogue",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 4,
+    "stat_type": "dex"
+   },
+   "chest": {
+    "name": "coat",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "pants": {
+    "name": "pants",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "gloves": {
+    "name": "supermittens",
+    "level": 5,
+    "stat_type": "dex"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 1
+   },
+   "belt": {
+    "name": "knifebelt",
+    "level": 0
+   },
+   "earring1": {
+    "name": "dexearring",
+    "level": 4
+   },
+   "earring2": {
+    "name": "dexearring",
+    "level": 4
+   },
+   "amulet": {
+    "name": "gloampendant",
+    "level": 2
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 7,
+    "stat_type": "dex"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 2
+   },
+   "mainhand": {
+    "name": "daggerofthedead",
+    "level": 9
+   },
+   "offhand": {
+    "name": "daggerofthedead",
+    "level": 9
+   }
+  }
+ },
+ "Rogue_EndGame": {
+  "classKey": "rogue",
+  "level": 1,
+  "gear": {
+   "helmet": {
+    "name": "fury",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "chest": {
+    "name": "tshirt9",
+    "level": 7
+   },
+   "pants": {
+    "name": "fallen",
+    "level": 8,
+    "stat_type": "dex"
+   },
+   "shoes": {
+    "name": "wingedboots",
+    "level": 10,
+    "stat_type": "dex"
+   },
+   "gloves": {
+    "name": "mpxgloves",
+    "level": 7,
+    "stat_type": "dex"
+   },
+   "ring1": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "ring2": {
+    "name": "suckerpunch",
+    "level": 2
+   },
+   "belt": {
+    "name": "knifebelt",
+    "level": 0
+   },
+   "earring1": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "earring2": {
+    "name": "dexearring",
+    "level": 5
+   },
+   "amulet": {
+    "name": "gloampendant",
+    "level": 2
+   },
+   "cape": {
+    "name": "ecape",
+    "level": 9,
+    "stat_type": "dex"
+   },
+   "orb": {
+    "name": "cave_loaded_die",
+    "level": 3
+   },
+   "mainhand": {
+    "name": "vdagger",
+    "level": 9
+   },
+   "offhand": {
+    "name": "vdagger",
+    "level": 9
+   }
+  }
+ },
  "Ranger_Beginner": {
   "classKey": "ranger",
   "level": 1,
@@ -575,72 +790,6 @@ const raw = {
    }
   }
  },
- "Rogue_Beginner": {
-  "classKey": "rogue",
-  "level": 1,
-  "gear": {
-   "helmet": {
-    "name": "helmet",
-    "level": 6
-   },
-   "chest": {
-    "name": "coat",
-    "level": 6
-   },
-   "pants": {
-    "name": "pants",
-    "level": 6
-   },
-   "shoes": {
-    "name": "shoes",
-    "level": 6
-   },
-   "gloves": {
-    "name": "gloves",
-    "level": 6
-   },
-   "ring1": {
-    "name": "dexring",
-    "level": 2
-   },
-   "ring2": {
-    "name": "dexring",
-    "level": 2
-   },
-   "belt": {
-    "name": "dexbelt",
-    "level": 1
-   },
-   "earring1": {
-    "name": "dexearring",
-    "level": 1
-   },
-   "earring2": {
-    "name": "dexearring",
-    "level": 1
-   },
-   "amulet": {
-    "name": "dexamulet",
-    "level": 2
-   },
-   "cape": {
-    "name": "cape",
-    "level": 4
-   },
-   "orb": {
-    "name": "cave_loaded_die",
-    "level": 0
-   },
-   "mainhand": {
-    "name": "cclaw",
-    "level": 6
-   },
-   "offhand": {
-    "name": "cclaw",
-    "level": 6
-   }
-  }
- },
  "Warrior_Beginner": {
   "classKey": "warrior",
   "level": 1,
@@ -704,77 +853,6 @@ const raw = {
    "offhand": {
     "name": "fireblade",
     "level": 5
-   }
-  }
- },
- "Rogue_MidGame": {
-  "classKey": "rogue",
-  "level": 1,
-  "gear": {
-   "helmet": {
-    "name": "fury",
-    "level": 4,
-    "stat_type": "dex"
-   },
-   "chest": {
-    "name": "coat",
-    "level": 9,
-    "stat_type": "dex"
-   },
-   "pants": {
-    "name": "pants",
-    "level": 9,
-    "stat_type": "dex"
-   },
-   "shoes": {
-    "name": "wingedboots",
-    "level": 9,
-    "stat_type": "dex"
-   },
-   "gloves": {
-    "name": "supermittens",
-    "level": 5,
-    "stat_type": "dex"
-   },
-   "ring1": {
-    "name": "suckerpunch",
-    "level": 1
-   },
-   "ring2": {
-    "name": "suckerpunch",
-    "level": 1
-   },
-   "belt": {
-    "name": "knifebelt",
-    "level": 0
-   },
-   "earring1": {
-    "name": "dexearring",
-    "level": 4
-   },
-   "earring2": {
-    "name": "dexearring",
-    "level": 4
-   },
-   "amulet": {
-    "name": "gloampendant",
-    "level": 2
-   },
-   "cape": {
-    "name": "ecape",
-    "level": 7
-   },
-   "orb": {
-    "name": "cave_loaded_die",
-    "level": 2
-   },
-   "mainhand": {
-    "name": "daggerofthedead",
-    "level": 9
-   },
-   "offhand": {
-    "name": "daggerofthedead",
-    "level": 9
    }
   }
  },
