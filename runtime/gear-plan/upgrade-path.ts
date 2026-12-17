@@ -38,7 +38,8 @@ export interface Costs {
   failstack?: { cost: number }[][]; primestack?: { cost: number }[];
 }
 export interface StepOptions { scroll_grade: number; offering_grade: number; priming: number; failstack: number; primestack: number }
-export interface Chance { chance: number; item_grace: number; chance_cap: number }
+/** chance/chance_cap = Anzeige im Spiel (ohne Gluecksslot); evChance/evCap = Erwartungswert mit Gluecksslot (nur fuer Kosten). */
+export interface Chance { chance: number; item_grace: number; chance_cap: number; evChance: number; evCap: number }
 
 function adjustForLuckySlot(p: number): number {
   if (p <= 0) return 0;
@@ -77,8 +78,8 @@ export function upgradeChance(s: { level_to: number; base_chance: number; item_g
     ? Math.min(base_chance + 0.36, base_chance * 3) : Math.min(base_chance + 0.24, base_chance * 2);
   cap = Math.min(cap, 1);
   chance = Math.min(chance, cap);
-  if (f.luckySlot) { chance = adjustForLuckySlot(chance); cap = adjustForLuckySlot(cap); }
-  return { chance, item_grace, chance_cap: cap };
+  // Der Gluecksslot veraendert die angezeigte Chance nicht, nur die erwarteten Versuche (etwa 60 % der Wuerfe sind verstaerkt).
+  return { chance, item_grace, chance_cap: cap, evChance: f.luckySlot ? adjustForLuckySlot(chance) : chance, evCap: f.luckySlot ? adjustForLuckySlot(cap) : cap };
 }
 
 /** Chance eines Compound-Klicks (drei gleiche Teile) von level_to-1 auf level_to. */
@@ -106,7 +107,7 @@ export function compoundChance(s: { level_to: number; base_chance: number; item_
   let cap = Math.min(base_chance * (3 + (hv ? hv * 0.6 : 0)), base_chance + 0.2 + (hv ? hv * 0.05 : 0));
   cap = Math.min(cap, 1);
   chance = Math.min(chance, cap);
-  return { chance, item_grace, chance_cap: cap };
+  return { chance, item_grace, chance_cap: cap, evChance: chance, evCap: cap };
 }
 
 interface State { parent?: State; cost: number; item_grace: number; [k: string]: unknown }
@@ -141,10 +142,11 @@ function primingSpend(units: number, grade: number, costs: Costs, canStat: boole
 
 export interface PlanStep {
   level_to: number; scroll_grade: number; offering_grade: number; priming: number; failstack: number; primestack: number;
-  chance: number; cost: number; item_grace: number;
+  /** Chance wie im Spiel angezeigt; evChance = mit Gluecksslot (Grundlage der Kosten). */
+  chance: number; evChance: number; cost: number; item_grace: number;
 }
 export interface PlanItem { grades: number[]; cost: number; stat?: boolean }
-export interface PlanOpts { costs: Costs; luckySlot?: boolean; serverUgrace?: boolean; overrides?: Record<number, Partial<{ scroll_grade: number; offering_grade: number; failstack: number; primestack: number; priming: number }>> | null }
+export interface PlanOpts { /** Bereits erreichte Stufe (Teil vorhanden, Wert = item.cost): geplant werden nur die Stufen darueber, Grace startet auf dem Grundwert. */ startLevel?: number; costs: Costs; luckySlot?: boolean; serverUgrace?: boolean; overrides?: Record<number, Partial<{ scroll_grade: number; offering_grade: number; failstack: number; primestack: number; priming: number }>> | null }
 
 function unwind(last: State[]): State[] {
   const sorted = [...last].sort((a, b) => a.cost - b.cost);
@@ -162,7 +164,7 @@ export function upgradePlan(item: PlanItem, targetLevel: number, opts: PlanOpts)
   const cap = target + 1;
   const failstackTable = costs.failstack, primestackTable = costs.primestack ?? [{ cost: 0 }];
   let last: State[] = [{ item_grace: igrace, cost: item.cost }];
-  for (let levelTo = 1; levelTo <= target; levelTo++) {
+  for (let levelTo = (opts.startLevel ?? 0) + 1; levelTo <= target; levelTo++) {
     const base = UPGRADE_BASE[igrade]![levelTo]!;
     const grade = itemGrade(item.grades, levelTo - 1);
     const stat = { level_to: levelTo, base_chance: base, item_grade: grade };
@@ -195,17 +197,17 @@ export function upgradePlan(item: PlanItem, targetLevel: number, opts: PlanOpts)
         let attempt: number, fixed: number;
         if (sg === 4) { attempt = scrollCost + offCost; fixed = base_cost + fsCost + psCost; }  // Ultimate-Rolle zerstoert das Teil nicht
         else { attempt = base_cost + scrollCost + offCost; fixed = fsCost + psCost; }
-        const cost = fixed + attempt / res.chance;
-        const bestState = p2.getSet(res.item_grace, cost, () => ({ parent, level_to: levelTo, ...o, chance: res.chance, cost, item_grace: res.item_grace }));
-        const lower = fixed + attempt / res.chance_cap;
+        const cost = fixed + attempt / res.evChance;
+        const bestState = p2.getSet(res.item_grace, cost, () => ({ parent, level_to: levelTo, ...o, chance: res.chance, evChance: res.evChance, cost, item_grace: res.item_grace }));
+        const lower = fixed + attempt / res.evCap;
         if (lower >= bestState.cost) break;
-        if (res.chance >= res.chance_cap) break;
+        if (res.evChance >= res.evCap) break;
       }
     }
     last = p2.pareto();
   }
-  const chain = unwind(last);
-  return chain.map((s, i) => ({ level_to: i, scroll_grade: Number(s.scroll_grade ?? 0), offering_grade: Number(s.offering_grade ?? 0), priming: Number(s.priming ?? 0), failstack: Number(s.failstack ?? 0), primestack: Number(s.primestack ?? 0), chance: Number(s.chance ?? 1), cost: s.cost, item_grace: s.item_grace }));
+  const chain = unwind(last), from = opts.startLevel ?? 0;
+  return chain.map((s, i) => ({ level_to: from + i, scroll_grade: Number(s.scroll_grade ?? 0), offering_grade: Number(s.offering_grade ?? 0), priming: Number(s.priming ?? 0), failstack: Number(s.failstack ?? 0), primestack: Number(s.primestack ?? 0), chance: Number(s.chance ?? 1), evChance: Number(s.evChance ?? s.chance ?? 1), cost: s.cost, item_grace: s.item_grace }));
 }
 
 /** Guenstigster Compound-Pfad; je Klick werden drei gleiche Teile der Vorstufe verbraucht. */
@@ -237,5 +239,146 @@ export function compoundPlan(item: PlanItem & { igrade?: number }, targetLevel: 
     }
     last = p2.pareto();
   }
-  return unwind(last).map((s, i) => ({ level_to: i, scroll_grade: Number(s.scroll_grade ?? 0), offering_grade: Number(s.offering_grade ?? 0), priming: 0, failstack: 0, primestack: Number(s.primestack ?? 0), chance: Number(s.chance ?? 1), cost: s.cost, item_grace: s.item_grace }));
+  return unwind(last).map((s, i) => ({ level_to: i, scroll_grade: Number(s.scroll_grade ?? 0), offering_grade: Number(s.offering_grade ?? 0), priming: 0, failstack: 0, primestack: Number(s.primestack ?? 0), chance: Number(s.chance ?? 1), evChance: Number(s.chance ?? 1), cost: s.cost, item_grace: s.item_grace }));
 }
+
+// ---- Failstack / Primestack (Stapel aus fehlgeschlagenen Helmet-Upgrades) ----
+// Failstack = personliche Ugrace (player.p.ugrace), Primestack = Ograce (player.p.ograce); beide kommen aus bewusst gescheiterten Helmet-Upgrades.
+export interface StackRow { lucky_cost?: number; failstack_chance?: number; failstack_cost?: number; primestack_chance?: number; primestack_attempt_cost?: number }
+export interface FailstackEntry { level: number | null; ugrace: number; attempts: number; cost: number; farms: { level: number; gain: number; failures: number; attempts: number }[] }
+export interface PrimestackEntry { ograce: number; level: number | null; attempts: number; cost: number }
+type Gains = Map<number, number>;
+
+export function failUgraceGains(levelTo: number): Gains {
+  const gain: Gains = new Map();
+  const add = (level: number, n: number) => { if (level >= 0) gain.set(level, (gain.get(level) || 0) + n); };
+  add(levelTo, 1); add(levelTo - 1, 1);
+  if (levelTo >= 8 && levelTo <= 15) { add(levelTo - 1, 1); add(levelTo - 2, 2); add(levelTo - 3, 2); }
+  return gain;
+}
+export function streakAttempts(failChance: number, failures: number): number {
+  if (failures <= 0) return 0;
+  if (failChance >= 1) return failures;
+  if (!(failChance > 0)) return Infinity;
+  const p = failChance;
+  return (1 - Math.pow(p, failures)) / ((1 - p) * Math.pow(p, failures));
+}
+interface Action { level: number; gain: number; q: number; attemptCost: number }
+function splashPlans(sources: Action[], maxUGrace: number): ({ cost: number; counts: Record<number, number> } | null)[] {
+  const plans: ({ cost: number; counts: Record<number, number> } | null)[] = new Array(maxUGrace + 1).fill(null);
+  if (!sources.length) return plans;
+  const maxGain = sources.reduce((m, x) => Math.max(m, x.gain), 0), limit = maxUGrace + maxGain;
+  const dp: ({ cost: number; counts: Record<number, number> } | null)[] = new Array(limit + 1).fill(null);
+  dp[0] = { cost: 0, counts: {} };
+  for (let g = 0; g <= limit; g++) {
+    const cur = dp[g]; if (!cur) continue;
+    for (const src of sources) {
+      const next = g + src.gain; if (next > limit) continue;
+      const cost = cur.cost + src.attemptCost / src.q;
+      if (!dp[next] || cost < dp[next]!.cost) { const counts = { ...cur.counts }; counts[src.level] = (counts[src.level] || 0) + 1; dp[next] = { cost, counts }; }
+    }
+  }
+  let best: { cost: number; counts: Record<number, number> } | null = null;
+  for (let g = limit; g >= 1; g--) { if (dp[g] && (!best || dp[g]!.cost < best.cost)) best = dp[g]; if (g <= maxUGrace) plans[g] = best; }
+  return plans;
+}
+export function stackingFailstack(rows: StackRow[], maxUGrace = MAX_FAILSTACK): FailstackEntry[][] {
+  const farmLevels: { level: number; q: number; attemptCost: number; gains: Gains }[] = [];
+  for (let level = 1; level < rows.length; level++) {
+    const row = rows[level]!, q = 1 - (row.failstack_chance ?? 1);
+    if (!(q > 0) || !Number.isFinite(row.failstack_cost ?? Infinity)) continue;
+    farmLevels.push({ level, q, attemptCost: row.failstack_cost!, gains: failUgraceGains(level) });
+  }
+  const results: FailstackEntry[][] = [[]];
+  for (let target = 1; target < rows.length; target++) {
+    const splash: Action[] = [], byLevel: Record<number, Action> = {};
+    let direct: Action | null = null;
+    for (const farm of farmLevels) {
+      const gain = farm.gains.get(target) || 0; if (!gain) continue;
+      const action = { level: farm.level, gain, q: farm.q, attemptCost: farm.attemptCost };
+      byLevel[farm.level] = action;
+      if (farm.level === target) direct = action; else splash.push(action);
+    }
+    const table = splashPlans(splash, maxUGrace);
+    const list: FailstackEntry[] = [{ level: target, ugrace: 0, attempts: 0, cost: 0, farms: [] }];
+    for (let j = 1; j <= maxUGrace; j++) {
+      let farms: FailstackEntry["farms"] | null = null, best = Infinity;
+      const sp = table[j];
+      if (sp && Number.isFinite(sp.cost)) {
+        best = sp.cost;
+        farms = Object.keys(sp.counts).map(Number).sort((a, b) => a - b).map((lv) => ({ level: lv, gain: byLevel[lv]!.gain, failures: sp.counts[lv]!, attempts: sp.counts[lv]! / byLevel[lv]!.q }));
+      }
+      if (direct) {
+        const failures = Math.ceil(j / direct.gain), attempts = streakAttempts(direct.q, failures), cost = attempts * direct.attemptCost;
+        if (Number.isFinite(cost) && cost < best) { best = cost; farms = [{ level: direct.level, gain: direct.gain, failures, attempts }]; }
+      }
+      if (!farms) { list.push({ level: null, ugrace: j, attempts: Infinity, cost: Infinity, farms: [] }); continue; }
+      let attempts = 0, level: number | null = null, most = -1;
+      for (const f of farms) { attempts += f.attempts; if (f.attempts > most) { most = f.attempts; level = f.level; } }
+      list.push({ level, ugrace: j, attempts, cost: best, farms });
+    }
+    results.push(list);
+  }
+  return results;
+}
+export function stackingPrimestack(rows: StackRow[], maxOGrace = MAX_PRIMESTACK): PrimestackEntry[] {
+  const step = 0.6;
+  let actions = rows.map((x, level) => ({ level, chance: x?.primestack_chance ?? 1, attemptCost: x?.primestack_attempt_cost ?? Infinity })).filter((x) => x.level >= 1 && x.chance < 1 && Number.isFinite(x.attemptCost));
+  actions = actions.filter((a) => !actions.some((b) => b !== a && b.attemptCost <= a.attemptCost && b.chance <= a.chance && (b.attemptCost < a.attemptCost || b.chance < a.chance)));
+  function expectedAttempts(target: number, p: number): number {
+    if (target <= 0) return 0;
+    const resolution = 0.05, n = Math.ceil(target / resolution), v = new Float64Array(n);
+    const q = 1 - p, failures = Math.ceil(target / step);
+    v.fill((1 - Math.pow(q, failures)) / (p * Math.pow(q, failures)));
+    const get = (g: number): number => {
+      if (g >= target) return 0;
+      const x = g / resolution, lo = Math.min(Math.floor(x), n - 1), hi = Math.min(lo + 1, n - 1), f = x - lo;
+      return v[lo]! * (1 - f) + v[hi]! * f;
+    };
+    for (let it = 0; it < 300; it++) {
+      let maxChange = 0;
+      for (let i = n - 1; i >= 0; i--) {
+        const g = i * resolution, old = v[i]!, next = 1 + p * get(g * 0.25) + (1 - p) * get(g + step);
+        v[i] = next; const ch = Math.abs(next - old); if (ch > maxChange) maxChange = ch;
+      }
+      if (maxChange < 1e-5) break;
+    }
+    return v[0]!;
+  }
+  const count = Math.floor(maxOGrace / step);
+  const result: PrimestackEntry[] = [{ ograce: 0, level: null, attempts: 0, cost: 0 }];
+  for (let i = 1; i <= count; i++) {
+    const ograce = i * step; let best: PrimestackEntry | null = null;
+    for (const a of actions) { const attempts = expectedAttempts(ograce, a.chance), cost = attempts * a.attemptCost; if (!best || cost < best.cost) best = { ograce, level: a.level, attempts, cost }; }
+    result.push(best ?? { ograce, level: null, attempts: Infinity, cost: Infinity });
+  }
+  return result;
+}
+
+/** Stapelkosten (Failstack/Primestack) aus dem Preis der Helmet-Kette; Vorstufe jeder Planung mit Failstack. */
+export function stacksCalculate(costs: Pick<Costs, "priming" | "scroll" | "offering" | "statScroll">): Costs {
+  const grades = HELMET_GRADES, igrade = innateIgrade(grades), igrace = igraceOf(igrade), maxLevel = grades[3]!;
+  const rows: StackRow[] = [{ lucky_cost: HELMET_BASE_COST }];
+  const full = costs as Costs;
+  for (let i = 1; i <= maxLevel; i++) {
+    const prev = rows[i - 1]!, grade = itemGrade(grades, i - 1);
+    const st = { level_to: i, base_chance: UPGRADE_BASE[igrade]![i]!, item_grade: grade };
+    const o = { scroll_grade: grade, offering_grade: 0, priming: 0, failstack: 0, primestack: 0 };
+    const unlucky = upgradeChance(st, igrace, o, { luckySlot: false, serverUgrace: false });
+    const prime = upgradeChance(st, igrace, { ...o, offering_grade: 1 }, { luckySlot: false, serverUgrace: false });
+    rows.push({ lucky_cost: prev.lucky_cost, failstack_chance: unlucky.chance, failstack_cost: (prev.lucky_cost ?? 0) + full.scroll[grade]!, primestack_chance: prime.chance, primestack_attempt_cost: (prev.lucky_cost ?? 0) + full.scroll[grade]! + full.offering[1]! });
+  }
+  const seed: Costs = { ...full, failstack: stackingFailstack(rows), primestack: stackingPrimestack(rows) };
+  const plan = upgradePlan({ grades, cost: HELMET_BASE_COST }, maxLevel, { costs: seed, luckySlot: true, serverUgrace: false });
+  // Die Chancen bleiben auf dem Klick mit passender Rolle ohne Gluecksslot; der Plan ersetzt den dabei zerstoerten Helm.
+  for (let i = 1; i < rows.length; i++) {
+    const grade = itemGrade(grades, i - 1), copy = plan[i - 1]!.cost;
+    rows[i]!.lucky_cost = plan[i]!.cost;
+    rows[i]!.failstack_cost = copy + full.scroll[grade]!;
+    rows[i]!.primestack_attempt_cost = copy + full.scroll[grade]! + full.offering[1]!;
+  }
+  return { ...full, failstack: stackingFailstack(rows), primestack: stackingPrimestack(rows) };
+}
+
+/** Kleinster Verkaufspreis, der die erwarteten Kosten nach Steuer (Stats tax, Standard 2,5 %) wieder einbringt. */
+export function breakEvenAsk(ev: number, tax = 0.025): number { return Math.ceil(ev / (1 - tax)); }

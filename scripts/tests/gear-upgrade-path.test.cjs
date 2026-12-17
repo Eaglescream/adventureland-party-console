@@ -54,3 +54,33 @@ test('Compound-Pfad: drei Teile je Klick, Kosten wachsen mit der Stufe', () => {
   assert.ok(plan[3].cost > plan[2].cost && plan[2].cost > plan[1].cost);
   assert.ok(plan[1].cost >= 3 * 1000, 'mindestens drei Grundteile');
 });
+
+const BASE = { priming: 5e6, scroll: [1000, 40000, 1.6e6, 3e8, 1e15], offering: [0, 5e6, 27.42e6, 6.5e8] };
+test('Gluecksslot veraendert die angezeigte Chance nicht, nur die erwartete (EV)', () => {
+  const costs = { priming: 5e6, scroll: [1000, 40000, 1.6e6, 3e8, 1e15], offering: [0, 5e6, 27.42e6, 6.5e8] };
+  const item = { grades: [9, 10, 11, 12], cost: 3200 };
+  const a = U.upgradePlan(item, 6, { costs, luckySlot: false }), b = U.upgradePlan(item, 6, { costs, luckySlot: true });
+  for (let i = 1; i < a.length; i++) { close(a[i].chance, b[i].chance, 1e-9); assert.ok(b[i].evChance >= b[i].chance - 1e-12); }
+});
+test('Failstack-/Primestack-Tabellen: endlich, Kosten wachsen mit dem Stapel', () => {
+  const c = U.stacksCalculate(BASE);
+  assert.ok(c.failstack.length > 10 && c.primestack.length > 10);
+  const fs = c.failstack[8]; // Stufe 8
+  assert.equal(fs[0].cost, 0);
+  for (let j = 1; j <= 6; j++) assert.ok(fs[j].cost >= fs[j - 1].cost && Number.isFinite(fs[j].cost), `j=${j} ${fs[j].cost}`);
+  for (let i = 1; i < 6; i++) assert.ok(c.primestack[i].cost >= c.primestack[i - 1].cost);
+});
+test('mit Stapeln wird ein teures Teil nicht teurer (Pfadsuche waehlt Stapel nur, wenn sie sich lohnen)', () => {
+  const item = { grades: [7, 9, 10, 12], cost: 2e9 };
+  const plain = U.upgradePlan(item, 9, { costs: BASE, luckySlot: true });
+  const stacked = U.upgradePlan(item, 9, { costs: U.stacksCalculate(BASE), luckySlot: true });
+  assert.ok(stacked[9].cost <= plain[9].cost + 1e-6, `${stacked[9].cost} <= ${plain[9].cost}`);
+});
+test('Start mitten im Pfad: nur die Stufen darueber werden geplant, Stufenzaehlung stimmt', () => {
+  const item = { grades: [9, 10, 11, 12], cost: 40e6 };
+  const plan = U.upgradePlan(item, 9, { costs: BASE, luckySlot: true, startLevel: 7 });
+  assert.equal(plan.length, 3); assert.equal(plan[0].level_to, 7); assert.equal(plan[2].level_to, 9); assert.equal(plan[0].cost, 40e6);
+});
+test('Break-even-Preis: Kosten nach Steuer', () => {
+  assert.equal(U.breakEvenAsk(1000), 1026); assert.equal(U.breakEvenAsk(1000, 0), 1000);
+});
