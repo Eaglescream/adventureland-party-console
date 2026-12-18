@@ -80,3 +80,16 @@ test('Tode in einem Event (Franky, Ice Golem ...) zaehlen nicht beim Farmziel', 
   for (const hp of [4000, 1000, 0]) { db = observeDanger(db, snap({ R: hp, H: 5000 }, { R: { eventRecovery: { phase: 'idle' } } }), t); t += 10_000; }
   assert.equal(db.bat.chars.R.deaths, 1, 'ohne Event zaehlt der Tod weiterhin');
 });
+
+test('Todesrate je Monster: Tode der letzten 24 h ueber die beobachteten Stunden, gemischt mit der Schaetzung nach Angriff', () => {
+  const { monsterDeathRate } = require('../../runtime/gear-plan/danger.ts');
+  const { priorDeathRate } = require('../../runtime/gear-plan/farm.ts');
+  const now = 100 * 3600_000;
+  assert.equal(monsterDeathRate({}, 'x', 600, now), priorDeathRate(600), 'unbekanntes Monster: nur Schaetzung');
+  const calm = { x: { seconds: 20 * 3600, chars: {}, lastAt: now, deathAt: [] } };
+  assert.ok(monsterDeathRate(calm, 'x', 600, now) < priorDeathRate(600) / 5, '20 ruhige Stunden druecken die Schaetzung');
+  const bad = { x: { seconds: 2 * 3600, chars: {}, lastAt: now, deathAt: [now - 3600_000, now - 1800_000, now - 600_000, now - 100_000, now - 50_000, now - 10_000] } };
+  assert.ok(monsterDeathRate(bad, 'x', 600, now) > 1.5);
+  const old = { x: { seconds: 2 * 3600, chars: {}, lastAt: now, deathAt: [now - 30 * 3600_000] } };
+  assert.ok(monsterDeathRate(old, 'x', 600, now) <= priorDeathRate(600), 'Tode aelter als 24 h zaehlen nicht');
+});

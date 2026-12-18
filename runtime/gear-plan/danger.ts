@@ -1,5 +1,6 @@
 // Erlittener Schaden je Monster (Spotwahl). Quelle: HP-Verlauf der Kaempfer aus /party-api/state, alle paar Sekunden abgetastet.
 // Gemessen wird der NETTO-Verlust (Heilung des Priesters mindert ihn): echter Schaden ist mindestens so hoch. Tode sind exakt.
+import { blendedDeathRate } from "./farm.ts";
 type AnyObj = Record<string, any>;
 
 export interface CharDanger { loss: number; maxDrop: number; minPct: number; deaths: number; seconds: number }
@@ -52,6 +53,14 @@ export function recentDeaths(r: MonsterDanger, now: number): number { return (r.
 /** Gefaehrlich: mindestens DEATHS_PER_HOUR Tode in der letzten Stunde; Altbestand ohne Zeitpunkte ab so vielen Toden insgesamt. */
 export function isDangerous(r: MonsterDanger, now: number): boolean {
   return r.deathAt ? recentDeaths(r, now) >= DEATHS_PER_HOUR : groupDeaths(r) >= DEATHS_PER_HOUR;
+}
+
+/** Erwartete Tode der Gruppe pro Stunde bei diesem Monster: Messung (Tode der letzten 24 h ueber die beobachteten Stunden) gemischt mit der Schaetzung nach Angriff. */
+export function monsterDeathRate(db: DangerDb, id: string, attack: number, now: number = Date.now()): number {
+  const r = db[id];
+  const deaths = r ? (r.deathAt || []).filter((t) => now - t < 24 * 3600_000).length : 0;
+  const hours = r ? Math.min(24, r.seconds / 3600) : 0;
+  return blendedDeathRate(deaths, hours, attack);
 }
 
 /** Monster mit zu vielen Toden: der Planer waehlt sie nicht. */
