@@ -80,7 +80,8 @@ function recordDeath(entry: AttendanceInstance, event: string, report: Attendanc
 }
 function applyLimits(entry: AttendanceInstance, limits: import('../../../dashboard/lib/event-policy.ts').EventLimits | undefined) {
   if (!limits || entry.ignored) return;
-  if (limits.deathLimit != null && entry.deaths > limits.deathLimit) entry.ignored = 'death limit';
+  // Limit N heisst: nach dem N-ten Tod ist Schluss (0 und 1: nach dem ersten). Frueher erst nach dem (N+1)-ten, die Gruppe starb dadurch doppelt so oft.
+  if (limits.deathLimit != null && entry.deaths >= Math.max(1, limits.deathLimit)) entry.ignored = 'death limit';
   else if (limits.timeLimitMinutes != null && entry.elapsedMs > limits.timeLimitMinutes * 60000) entry.ignored = 'time limit';
 }
 function retireMissing(records: Record<string, AttendanceInstance>, live: ReturnType<typeof liveEntries>, now: number) {
