@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {stepChance,decideStep}=require('../../runtime/gear-plan/worth.ts');
-const tables=(extra={})=>({upgrades:{2:{1:0.97,2:0.94,3:0.92,4:0.64,5:0.5,6:0.32,7:0.232,8:0.14,9:0.06}},compounds:{2:{1:0.8,2:0.6}},
+const ROW={1:0.97,2:0.94,3:0.92,4:0.64,5:0.5,6:0.32,7:0.232,8:0.14,9:0.06};
+const tables=(extra={})=>({upgrades:{0:ROW,1:ROW,2:ROW},compounds:{2:{1:0.8,2:0.6}},
  grades:i=>i==='dagger'?[0,6,10,12]:[0,0,6,7],kind:i=>i==='ring'?'compound':'dagger'===i?'upgrade':null,scrollGold:(k,g)=>k==='compound'?9200000:1600000,...extra});
 const near=(a,b)=>assert.ok(Math.abs(a-b)<0.002,a+' vs '+b);
 test('Chancen stimmen mit der Server-Vorschau (Sucker Punch +0 -> +1)',()=>{

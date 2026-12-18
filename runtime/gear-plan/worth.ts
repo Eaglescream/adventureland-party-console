@@ -2,6 +2,7 @@
 // Chancen sind ein Modell (Grundtabelle G.upgrades/G.compounds mal Offering-Faktoren, an der Server-Vorschau geprueft:
 // Sucker Punch +0 -> +1: 80,0 % / 93,35 % Primling / 100 % Essence). Reine Funktionen.
 import { gradeAt, type LevelTables } from "./levels.ts";
+import { igraceOf, upgradeChance } from "./upgrade-path.ts";
 
 export type OfferingId = "offeringp" | "offering" | "offeringx";
 export const OFFERING_GRADE: Record<OfferingId, number> = { offeringp: 1, offering: 2, offeringx: 3 };
@@ -13,6 +14,17 @@ export function stepChance(tables: Pick<LevelTables, "upgrades" | "compounds" | 
   if (!kind) return null;
   const grades = tables.grades(item);
   const itemGrade = gradeAt(grades, level);
+  if (kind === "upgrade") {
+    // Upgrade: Formel des Upgrade-Rechners, an der Server-Vorschau geprueft (Wshield +8 -> +9: 7,01 / 12,85 / 14,16 %).
+    // Die Zeile der Grundtabelle ist die ANGEBORENE Qualitaet des Teils (bei +0), nicht die der aktuellen Stufe.
+    // grace: wirksame Gesamt-Grace (Teil plus Spielerbank), falls bekannt; sonst (0) die angeborene Grundgrace des Teils (vorsichtig: der Server gibt meist mehr).
+    const innate = gradeAt(grades, 0);
+    const baseUp = tables.upgrades[String(innate)]?.[String(level + 1)];
+    if (!baseUp || baseUp <= 0) return null;
+    const res = upgradeChance({ level_to: level + 1, base_chance: baseUp, item_grade: itemGrade }, grace > 0 ? grace : Math.max(0, igraceOf(innate)),
+      { scroll_grade: itemGrade, offering_grade: offering ? OFFERING_GRADE[offering] : 0, priming: 0, failstack: 0, primestack: 0 }, { luckySlot: false, serverUgrace: false });
+    return res.chance;
+  }
   const base = (kind === "compound" ? tables.compounds : tables.upgrades)[String(itemGrade)]?.[String(level + 1)];
   if (!base || base <= 0) return null;
   const scroll = itemGrade; // die passende Rolle der Qualitaet des Teils

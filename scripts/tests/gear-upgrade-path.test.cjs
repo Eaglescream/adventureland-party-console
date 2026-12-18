@@ -84,3 +84,24 @@ test('Start mitten im Pfad: nur die Stufen darueber werden geplant, Stufenzaehlu
 test('Break-even-Preis: Kosten nach Steuer', () => {
   assert.equal(U.breakEvenAsk(1000), 1026); assert.equal(U.breakEvenAsk(1000, 0), 1000);
 });
+
+// Server-Wahrheit (Merchant-Vorschau am 18.12.2026, `upgrade` mit calculate): wshield +8 -> +9, Rolle scroll1, Teil-Grace 1,8.
+// Die Vorschau enthaelt auch die persoenliche Grace des Spielers; gefittet ergibt sich eine wirksame Grace von 3,478.
+const SERVER = { none: 0.07011084735810798, offeringp: 0.12852456872493395, offering: 0.14162948246992074 };
+test('Upgrade-Chance stimmt mit der Server-Vorschau ueberein (Wshield +8 -> +9)', () => {
+  const st = { level_to: 9, base_chance: U.UPGRADE_BASE[0][9], item_grade: 1 };
+  for (const [name, og] of [['none', 0], ['offeringp', 1], ['offering', 2]]) {
+    const r = U.upgradeChance(st, 3.478, { scroll_grade: 1, offering_grade: og, priming: 0, failstack: 0, primestack: 0 }, { luckySlot: false, serverUgrace: false });
+    close(r.chance, SERVER[name], 2e-4);
+  }
+});
+test('stepChance (Haendlerentscheidung) nutzt dieselbe Formel und die angeborene Zeile der Tabelle', () => {
+  const { stepChance } = require('../../runtime/gear-plan/worth.ts');
+  const tables = { kind: () => 'upgrade', grades: () => [7, 9, 10, 12], upgrades: U.UPGRADE_BASE, compounds: U.COMPOUND_BASE };
+  // Ohne bekannte Grace: Zeile 0 (angeboren), nicht Zeile 1 (Qualitaet der aktuellen Stufe): 7,0 % statt 6,6 %
+  const p = stepChance(tables, 'wshield', 8, null);
+  close(p, 0.07, 1e-3); assert.ok(p > 0.0695, 'angeborene Zeile 0 (7 %), nicht Zeile 1 (6,6 %): ' + p);
+  // Mit der wirksamen Grace trifft es den Server auch mit Offering
+  close(stepChance(tables, 'wshield', 8, 'offeringp', 3.478), SERVER.offeringp, 2e-4);
+  close(stepChance(tables, 'wshield', 8, 'offering', 3.478), SERVER.offering, 2e-4);
+});
