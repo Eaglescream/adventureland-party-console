@@ -14,6 +14,16 @@ export function blendedDeathRate(deaths: number, observedHours: number, attack: 
   return (Math.max(0, deaths) + priorDeathRate(attack)) / (Math.max(0, observedHours) + 1);
 }
 
+/** Wertung eines Ziels: Teile pro Stunde, durch die Zeit der Tode gemindert. */
+export const farmScore = (c: FarmChoice): number => (c.rate ?? 0) / (1 + (c.risk ?? 0) * DEATH_COST_HOURS);
+/** Haftung am bisherigen Ziel gegen Hin und Her: hoechstens 90 Minuten, und nur solange kein Ziel mit mehr als 1,5-facher Wertung da ist. */
+export const STICKY_MS = 90 * 60_000;
+export const STICKY_SWITCH_FACTOR = 1.5;
+export function shouldKeepSticky(sticky: FarmChoice | null | undefined, best: FarmChoice | null | undefined, sinceMs: number): boolean {
+  if (!sticky || !best || sinceMs >= STICKY_MS) return false;
+  return farmScore(sticky) * STICKY_SWITCH_FACTOR >= farmScore(best);
+}
+
 export interface FarmChoice {
   monsterId: string; mapId?: string;
   items: { item: string; qty: number; hours: number }[];
@@ -62,7 +72,7 @@ export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: 
     row.effHours = row.hours * (1 + risk * DEATH_COST_HOURS);
   }
   // Reihenfolge: die beste Ausbeute je Stunde zuerst (Teile pro Stunde, durch die Zeit der Tode gemindert); bei Gleichstand das schwaechere Monster.
-  const score = (c: FarmChoice) => (c.rate ?? 0) / (1 + (c.risk ?? 0) * DEATH_COST_HOURS);
+  const score = farmScore;
   const quick = [...byMonster.values()].sort((a, b) => score(b) - score(a) || a.attack - b.attack || a.hp - b.hp);
   const slow = [...slowBy.values()].sort((a, b) => a.attack - b.attack || a.hours - b.hours);
   let candidates = [...quick, ...slow];

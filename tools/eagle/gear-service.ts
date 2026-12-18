@@ -17,7 +17,7 @@ import type { Assignment, GearPlan, GearSettings } from "../../runtime/gear-plan
 import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
 import { planMove } from "./gear-drive.ts";
 import { appendFileSync, rmSync } from "node:fs";
-import { chooseFarmTarget } from "../../runtime/gear-plan/farm.ts";
+import { chooseFarmTarget, shouldKeepSticky } from "../../runtime/gear-plan/farm.ts";
 import { observeDanger, dangerView, dangerousMonsters, dangerTarget, monsterDeathRate, type DangerDb } from "../../runtime/gear-plan/danger.ts";
 import { blockedList, unblockMonster } from "../../runtime/gear-plan/blocked.ts";
 import { addWindow, type KillLedger } from "../../runtime/gear-plan/kills.ts";
@@ -115,7 +115,9 @@ export function createGearService(root: string, data: string, port = 3010) {
       const stickyFile = path.join(data, "gear-farm-sticky.json");
       let sticky: { monsterId: string; since: number } | null = null;
       try { sticky = JSON.parse(readFileSync(stickyFile, "utf8")); } catch { sticky = null; }
-      const keep = sticky && Date.now() - sticky.since < 90 * 60_000 ? decision.candidates.find((c) => c.monsterId === sticky!.monsterId) : undefined;
+      const stickyCandidate = sticky ? decision.candidates.find((c) => c.monsterId === sticky!.monsterId) : undefined;
+      // Haftung nur ohne festes Ziel des Nutzers und solange kein deutlich besseres Ziel (1,5-fache Wertung) da ist.
+      const keep = stickyCandidate && !decision.choice.reason.startsWith("festes Ziel") && shouldKeepSticky(stickyCandidate, decision.choice, Date.now() - sticky!.since) ? stickyCandidate : undefined;
       if (keep) decision.choice = keep;
       else if (!sticky || sticky.monsterId !== decision.choice.monsterId || Date.now() - sticky.since >= 90 * 60_000) writeJson(stickyFile, { monsterId: decision.choice.monsterId, since: Date.now() });
       writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 20 * 60_000, monsterId: decision.choice.monsterId }));

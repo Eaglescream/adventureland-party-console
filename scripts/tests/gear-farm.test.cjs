@@ -83,3 +83,15 @@ test('Spotwahl v2: Vorabschaetzung steigt mit dem Angriff, Messung ersetzt sie',
   assert.ok(blendedDeathRate(0, 20, 1000) < priorDeathRate(1000), 'viele sichere Stunden senken sie');
   assert.ok(blendedDeathRate(6, 2, 100) > 1.5, 'viele Tode in kurzer Zeit heben sie stark');
 });
+
+test('Haftung am bisherigen Ziel: nur 90 Minuten und nur, solange kein deutlich besseres Ziel da ist (Faktor 1,5)', () => {
+  const { shouldKeepSticky, farmScore } = require('../../runtime/gear-plan/farm.ts');
+  const mk = (id, rate, risk = 0) => ({ monsterId: id, items: [], attack: 100, hp: 1000, hours: 1, rate, risk, effHours: 1, reason: '' });
+  const old = mk('phoenix', 0.87), better = mk('booboo', 3.16), slightlyBetter = mk('bigbird', 1.2);
+  assert.ok(farmScore(better) > farmScore(old));
+  assert.equal(shouldKeepSticky(old, better, 10 * 60_000), false, 'ein 3,6-mal besseres Ziel loest die Haftung');
+  assert.equal(shouldKeepSticky(old, slightlyBetter, 10 * 60_000), true, 'ein nur wenig besseres Ziel nicht (kein Hin und Her)');
+  assert.equal(shouldKeepSticky(old, old, 10 * 60_000), true);
+  assert.equal(shouldKeepSticky(old, slightlyBetter, 91 * 60_000), false, 'nach 90 Minuten faellt die Haftung');
+  assert.equal(shouldKeepSticky(null, better, 0), false);
+});
