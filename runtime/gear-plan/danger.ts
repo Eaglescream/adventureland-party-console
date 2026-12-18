@@ -13,6 +13,10 @@ export const MAX_GAP_MS = 60_000; // laengere Luecken (Neustart, Pause) zaehlen 
 const last = new Map<string, { at: number; hp: number; rip: boolean; monster: string }>();
 
 export function resetDangerMemory() { last.clear(); }
+/** Eine Figur, die gerade an einem Event teilnimmt (Franky, Ice Golem ...): ihre Tode gehoeren dem Event, nicht dem Farmziel. */
+export function inEvent(c: AnyObj): boolean {
+  return !!(c.joinedEvent || c.activeEventId || c.activeEvent || c.eventTeam || (c.eventRecovery && c.eventRecovery.phase && c.eventRecovery.phase !== "idle"));
+}
 const blank = (): CharDanger => ({ loss: 0, maxDrop: 0, minPct: 100, deaths: 0, seconds: 0 });
 
 /** Ein Messpunkt. Gibt die neue DB zurueck (Eingabe bleibt unveraendert). Das Farmziel ist das Ziel der Gruppe (partyFarmingMonsterType, sonst monsterFocus). */
@@ -22,6 +26,7 @@ export function observeDanger(db: DangerDb, state: AnyObj, now: number): DangerD
   const next: DangerDb = JSON.parse(JSON.stringify(db));
   for (const [name, c] of Object.entries((state.characters || {}) as AnyObj)) {
     if (!c || c.ctype === "merchant" || typeof c.hp !== "number" || !(c.max_hp > 0)) continue;
+    if (inEvent(c)) { last.delete(name); continue; }
     const before = last.get(name);
     last.set(name, { at: now, hp: c.hp, rip: !!c.rip, monster });
     if (!before || before.monster !== monster || now - before.at > MAX_GAP_MS || now <= before.at) continue;

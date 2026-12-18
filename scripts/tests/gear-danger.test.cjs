@@ -67,3 +67,16 @@ test('Ziel der Messung: Farmziel der Gruppe, sonst erstes Fokus-Monster (auch be
   assert.equal(dangerTarget({ monsterFocus: ['phoenix'] }), 'phoenix');
   assert.equal(dangerTarget({}), '');
 });
+
+test('Tode in einem Event (Franky, Ice Golem ...) zaehlen nicht beim Farmziel', () => {
+  for (const ev of [{ joinedEvent: 'franky' }, { activeEventId: 'franky-1' }, { eventTeam: 'a' }, { eventRecovery: { phase: 'walking' } }]) {
+    resetDangerMemory(); let db = {}; let t = 1_000_000;
+    const feed = (hp) => { db = observeDanger(db, snap(hp, { R: ev }), t); t += 10_000; };
+    feed({ R: 4000, H: 5000 }); feed({ R: 1000, H: 5000 }); feed({ R: 0, H: 5000 }); feed({ R: 4000, H: 5000 });
+    assert.equal(db.bat?.chars.R?.deaths ?? 0, 0, JSON.stringify(ev));
+    assert.equal(db.bat?.chars.R?.loss ?? 0, 0, JSON.stringify(ev));
+  }
+  resetDangerMemory(); let db = {}; let t = 1_000_000;
+  for (const hp of [4000, 1000, 0]) { db = observeDanger(db, snap({ R: hp, H: 5000 }, { R: { eventRecovery: { phase: 'idle' } } }), t); t += 10_000; }
+  assert.equal(db.bat.chars.R.deaths, 1, 'ohne Event zaehlt der Tod weiterhin');
+});
