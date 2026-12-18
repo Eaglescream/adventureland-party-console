@@ -298,3 +298,13 @@ test('WTB: die benoetigte Menge geht an die Preis-/Budgetpruefung', () => {
   assert.equal(planMerchant([], st, undefined, [entry(5)], { bidPrice }).filter((x) => x.kind === 'bid').length, 0);
   assert.deepEqual(seen, [['cheap', 2], ['cheap', 5]]);
 });
+
+test('Schritte, die Regeln/Markierungen umschreiben, warten auf einen freien Haendler (sonst bricht ein laufender Auftrag mit 409 ab)', () => {
+  const { deferWhileMerchantWorks } = require('../../runtime/gear-plan/merchant.ts');
+  const job = { id: 'j1', reason: 'deconstruction' };
+  for (const kind of ['collect', 'upgradeRule', 'upgradeRuleUpdate', 'upgradeMark', 'compound', 'stat', 'keep', 'unsell']) {
+    assert.equal(deferWhileMerchantWorks(kind, job), true, kind + ' muss warten');
+    assert.equal(deferWhileMerchantWorks(kind, null), false, kind + ' darf bei freiem Haendler');
+  }
+  for (const kind of ['rule', 'bid', 'buy', 'give', 'withdraw', 'equip']) assert.equal(deferWhileMerchantWorks(kind, job), false, kind + ' aendert keine Markierungen');
+});

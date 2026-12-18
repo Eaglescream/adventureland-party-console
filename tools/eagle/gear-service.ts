@@ -1,7 +1,7 @@
 // Gearplaner-Dienst: /eagle/gear-plan (GET = Stand mit Pruefmeldungen, POST = Aktion).
 // Zustand liegt in <data>/gear-plans.json (atomar geschrieben, mit .bak der Vorversion).
 // Aendert nichts an Charakteren; der Farm-Treiber folgt in einer spaeteren Phase.
-import { planMerchant, stepRequest } from "../../runtime/gear-plan/merchant.ts";
+import { deferWhileMerchantWorks, planMerchant, stepRequest } from "../../runtime/gear-plan/merchant.ts";
 import { addCrowdSample, alternatives, averagePlayers, crowdLevel, crowdedLongEnough, observeCrowd, pickAlternative, type CrowdSample } from "../../runtime/gear-plan/crowd.ts";
 import { decideJobs, inFlight, type JobBook } from "../../runtime/gear-plan/jobs.ts";
 import { rankRows } from "../../runtime/gear-plan/rank.ts";
@@ -218,6 +218,7 @@ export function createGearService(root: string, data: string, port = 3010) {
         const skip = (): void => { if (book0[key]) book[key] = book0[key]!; else delete book[key]; };
         if (physical ? sentPhysical >= 6 : sent >= 20) { skip(); continue; }
         if (busy && !["rule", "upgradeRule", "upgradeRuleUpdate", "compound", "buy", "collect", "unsell", "keep", "bid"].includes(step.kind)) { skip(); continue; }
+        if (deferWhileMerchantWorks(step.kind, state.merchantCurrent)) { skip(); continue; }
         if (step.kind === "withdraw" && withdrawing.has(`${step.pack}:${step.slot}`)) { skip(); continue; }
         let times = 1;
         if (step.kind === "buy") {

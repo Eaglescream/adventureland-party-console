@@ -274,6 +274,11 @@ export function stepRequest(step: MerchantStep): { path: string; body: AnyObj } 
   return body ? { path: "/party-api/command", body } : null;
 }
 
+/** Schritte, die automatische Regeln oder Markierungen eines Teils umschreiben. Der Koordinator bricht dabei einen laufenden Haendlerauftrag ab
+ *  (z. B. eine Zerlegung: HTTP 409 "Item marks cleared"), die Markierung bleibt dann blockiert. Deshalb nur bei freiem Haendler senden. */
+const MARK_REWRITING = new Set(["collect", "upgradeRule", "upgradeRuleUpdate", "upgradeMark", "compound", "stat", "keep", "unsell"]);
+export function deferWhileMerchantWorks(kind: string, merchantCurrent: unknown): boolean { return !!merchantCurrent && MARK_REWRITING.has(kind); }
+
 /** Befehlskoerper fuer POST /party-api/command. */
 export function stepCommand(step: MerchantStep): AnyObj | null {
   switch (step.kind) {
