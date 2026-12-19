@@ -10,7 +10,7 @@ type AnyObj = Record<string, any>;
 export const POLL_MS = 2000, MAX_LOG_BYTES = 6_000_000;
 
 export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "waypoint" | "buy" | "none"; body?: AnyObj; note?: string }
-export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
+export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number; travelEnd?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
 export const newMemory = (): Memory => ({ bought: {}, lastWaypoint: 0, intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
 
 const firstCave = (view: AnyObj) => (view.members || []).map((m: AnyObj) => m.observation?.cave).find(Boolean) as AnyObj | undefined;
@@ -72,12 +72,14 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   if (esc && (esc.run !== d.run || esc.floor !== Number(cave.floor) || now - esc.since > 8 * 60_000)) memory.escort = undefined;
   else if (esc) {
     const down = (cave.points || []).find((p: AnyObj) => p.down && !p.exit);
+    if (d.travel && esc.sentAt) esc.travelEnd = now; // laeuft noch: Zeitpunkt der letzten Reise merken
     // Die Treppen bleiben zu, solange das Stockwerk nicht fertig ist: erst die uebrigen Pflichtraeume (normale Reise), dann mit dem Schuetzling zu den Treppen.
     const others = (cave.points || []).filter((p: AnyObj) => p.required && !p.done && !p.exit && !p.down && p.id !== esc.room && p.map === down?.map);
     if (!down || !down.locked) { memory.escort = undefined; }
     else if (others.length) { /* Escort zurueckgestellt: unten faellt die Automatik auf Auto-Travel zurueck */ }
     else if (!paused && allAlive && !d.travel && now - memory.lastWaypoint > 10_000) {
-      if (esc.sentAt && now - esc.sentAt > 30_000) { memory.escort = undefined; return { kind: "none", note: "Escort nicht abgeschlossen - bitte selbst pruefen" }; }
+      // Die 30 s Wartezeit auf die Auszahlung beginnen erst, wenn die Reise zu den Treppen zu Ende ist (sie dauert selbst oft mehr als 2 Minuten).
+      if (esc.sentAt && now - Math.max(esc.sentAt, esc.travelEnd || 0) > 30_000) { memory.escort = undefined; return { kind: "none", note: "Escort nicht abgeschlossen - bitte selbst pruefen" }; }
       memory.lastWaypoint = now; esc.sentAt ||= now;
       return { kind: "waypoint", note: "Escort: zu den Treppen nach unten laufen", body: { action: "waypoint", run: d.run, map: down.map, x: down.x, y: down.y, operationId: `auto:escort:${d.run}:${now}` } };
     }
