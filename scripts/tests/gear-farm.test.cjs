@@ -95,3 +95,13 @@ test('Haftung am bisherigen Ziel: nur 90 Minuten und nur, solange kein deutlich 
   assert.equal(shouldKeepSticky(old, slightlyBetter, 91 * 60_000), false, 'nach 90 Minuten faellt die Haftung');
   assert.equal(shouldKeepSticky(null, better, 0), false);
 });
+
+test('Wertung: ein nebenbei schnell fertiges Teil macht ein langes Ziel nicht attraktiv (Teile je Stunde bis ALLES da ist)', () => {
+  const phoenix = entry('dex', 'farm', [t('phoenix', 125, 160000, 'dex', 79, 1899)]);
+  const phoenix2 = entry('int', 'farm', [t('phoenix', 125, 160000, 'int', 1.2, 22)]);
+  const bigbird = entry('feather', 'farm', [t('bigbird', 480, 32000, 'feather', 14, 1548)]);
+  const d = chooseFarmTarget([phoenix, phoenix2, bigbird], { maxHoursPerItem: 24 });
+  assert.equal(d.choice.monsterId, 'bigbird', d.candidates.map((c) => `${c.monsterId} ${c.rate}`).join(' | '));
+  const p = d.candidates.find((c) => c.monsterId === 'phoenix');
+  assert.ok(Math.abs(p.rate - 2 / 79) < 1e-9, 'rate = Teile / Stunden bis zum letzten Teil: ' + p.rate);
+});

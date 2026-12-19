@@ -67,7 +67,8 @@ export function chooseFarmTarget(shopping: ShoppingEntry[], opts: { maxAttack?: 
   }
   for (const row of [...byMonster.values(), ...slowBy.values()]) {
     const risk = opts.deathRate ? opts.deathRate(row.monsterId, row.attack) : priorDeathRate(row.attack);
-    row.rate = row.items.reduce((sum, x) => sum + 1 / Math.max(x.hours, 1e-6), 0);
+    // Teile je Stunde bis ALLES da ist (Reihenfolge nach Smith: Gewicht = Teile, Dauer = langsamstes Teil). Ein nebenbei schnell fertiges Teil zaehlt nicht doppelt.
+    row.rate = row.items.length / Math.max(row.hours, 1e-6);
     row.risk = risk;
     row.effHours = row.hours * (1 + risk * DEATH_COST_HOURS);
   }
