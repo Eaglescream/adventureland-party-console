@@ -11,7 +11,7 @@ import { createMarketBuyer, type Listing } from "../../runtime/gear-plan/market-
 import { bidOffer } from "../../runtime/gear-plan/buy-guard.ts";
 import { loadNative } from "./gear-power.ts";
 import { score } from "../../runtime/gear-plan/rank.ts";
-import { decideStep, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
+import { decideStep, stepChance, OFFERING_IDS, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
 import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-plan/sources.ts";
 import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
 
@@ -121,16 +121,33 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const prices = [vendor, market].filter((x): x is number => x != null);
     return prices.length ? Math.min(...prices) : null;
   };
+  // Offering-Preise (Primling steht nominal viel zu niedrig in den Spieldaten): billigstes echtes +0-Angebot, sonst Preisverlauf.
+  const offeringGold = (id: OfferingId): number | null => {
+    const asks = listings.filter((l) => l.item === id && l.level === 0 && l.price < 1e10).map((l) => l.price);
+    if (asks.length) return Math.min(...asks);
+    const h = Number(history[id]?.marketLow);
+    return h > 0 ? h : id === "offeringp" ? 5_000_000 : Number(G.items?.[id]?.g) || null;
+  };
   const levelTables = {
     upgrades: G.upgrades || {}, compounds: G.compounds || {},
     grades: (item: string) => G.items?.[item]?.grades as number[] | undefined,
     kind: (item: string) => (G.items?.[item]?.compound ? "compound" as const : G.items?.[item]?.upgrade ? "upgrade" as const : null),
     scrollGold: (kind: "upgrade" | "compound", grade: number) => scrollPrice(kind === "compound" ? `cscroll${grade}` : `scroll${grade}`),
+    // Der Haendler nimmt je Stufe das Offering, das je Erfolg am billigsten ist; die Planung rechnet genauso (sonst waeren Compounds viel zu teuer).
+    options: (item: string, level: number) => OFFERING_IDS.flatMap((id) => {
+      const chance = stepChance(levelTables, item, level, id), gold = offeringGold(id);
+      return chance && gold != null ? [{ chance, gold, id }] : [];
+    }),
   };
   const now = Date.now();
   const route = createRouter({
     parallel,
     measuredKph: (monster) => { const m = measuredKph(opts.kills, monster, parallel, now); return m ? { perHour: m.perHour, kills: m.kills } : null; },
+    // Echte Angebote (Stufe 0) mit Stueckzahl: Staffelpreis statt "billigster Preis mal beliebige Menge". Phantasiepreise (>= 1e10) zaehlen nicht.
+    marketDepth: (item) => {
+      const asks = listings.filter((l) => l.item === item && l.level === 0 && l.price > 0 && l.price < 1e10).sort((a, b) => a.price - b.price);
+      return asks.length ? asks.map((l) => ({ gold: l.price, qty: Math.max(1, l.quantity ?? 1) })) : null;
+    },
     // Marktpreis als Quelle fuer Grundteile nur, wenn das guenstigste Angebot Stufe 0 ist (sonst waere es ein anderes Teil).
     marketPrice: (item) => {
       const h = history[item]; const price = Number(h?.marketLow);
@@ -175,11 +192,18 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     return !main || !attrs.length || attrs.includes(main);
   };
   // Niedrigeres Angebot + Upgrade: Schriftrollen-Stunden plus die erwarteten Ersatz-Grundteile bei Fehlschlaegen.
+  // Grundstunden eines Teils (billigste Quelle): Grundlage dafuer, ob sich ein Offering lohnt. Stufenkosten = Rollen/Offerings + Grundteile * Grundstunden.
+  const baseHoursOf = (item: string): number => { const h = route(item, 1).hours; return Number.isFinite(h) ? h : 0; };
+  const stepCost = (item: string, from: number, to: number, owned: boolean) => {
+    const bh = baseHoursOf(item);
+    const r = levelCost(levelTables, item, from, to, bh, gold.value, owned);
+    return { ...r, scrollHours: Math.max(0, r.hours - bh * r.copies) };
+  };
   const marketBuyer = createMarketBuyer(listings, gold.value, (item, from, to) => {
-    const r = levelCost(levelTables, item, from, to, 0, gold.value, true);
+    const r = stepCost(item, from, to, true);
     if (!r.feasible || !Number.isFinite(r.hours) || !Number.isFinite(r.copies)) return null;
     const base = r.copies > 0 ? route(item, Math.ceil(r.copies)).hours : 0;
-    return Number.isFinite(base) ? r.hours + base : null;
+    return Number.isFinite(base) ? r.scrollHours + base : null;
   });
   // Spielformeln fuer Kampfwert-Vergleiche (Tausch nach Wert, naechste Stufe mit Mehrwert).
   let native: ReturnType<typeof loadNative> | null = null;
@@ -203,8 +227,8 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
   const result = computeNeeds({ characters: chars, plans: opts.plans, assignments: activeAssignments(opts.assignments, state), stock, route, fitsSlot, maxHoursPerItem: opts.maxHoursPerItem,
     levelCost: (item, from, to, owned) => {
       // Hochrechnung ist in Stunden linear im Preis des Grundteils: mit Grundpreis 0 bleibt nur der Anteil der Schriftrollen.
-      const r = levelCost(levelTables, item, from, to, 0, gold.value, owned);
-      return { copies: r.copies, scrollHours: r.hours, kind: r.kind, feasible: r.feasible };
+      const r = stepCost(item, from, to, owned);
+      return { copies: r.copies, scrollHours: r.scrollHours, kind: r.kind, feasible: r.feasible };
     },
     usefulLevel: (row, item, from, wish) => {
       for (let l = from; l <= wish; l++) { const g = valueGain(row, item, l); if (g != null && g > 0.05) return l; }

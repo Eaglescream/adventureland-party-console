@@ -45,6 +45,9 @@ export interface RouterInput {
   measuredKph?: (monsterId: string) => { perHour: number; kills: number } | null;
   /** Marktkauf: guenstigstes aktuelles Angebot (Gold, Stufe) oder null. */
   marketPrice?: (item: string) => { gold: number; level: number; label?: string } | null;
+  /** Echte Angebote (Stufe 0, aufsteigend nach Preis): je Preisstufe Gold je Stueck und Stueckzahl. Mit Tiefe gilt der Marktpreis fuer die ganze Menge als
+   *  Staffel (erst die billigen Stuecke, dann die teureren); reicht der Vorrat nicht, ist der Markt keine Quelle. Ohne Tiefe gilt `marketPrice` mal Menge. */
+  marketDepth?: (item: string) => { gold: number; qty: number }[] | null;
   /** Saisonteile: Hinweis, wenn das Teil nur zeitweise erhaeltlich ist (z. B. Weihnachten), sonst null. */
   seasonal?: (item: string) => string | null;
   /** Teile, die es nur ueber Event, Dungeon, Exchange oder Hunt gibt: kein berechneter Farmweg, der Weg steht als Text. */
@@ -171,7 +174,19 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       const hours = (price * qty) / input.goldPerHour;
       if (hours < best.hours) best = { kind: "npc", hours, gold: price * qty, text: `Laden: ${price.toLocaleString("de-DE")} Gold je Stueck` };
     }
-    const offer = input.marketPrice?.(item);
+    const depthRows = input.marketDepth?.(item);
+    if (depthRows && depthRows.length) {
+      // Staffelpreis fuer die ganze Menge aus den echten Angeboten.
+      let left = qty, cost = 0, taken = 0;
+      for (const row of depthRows) { if (left <= 0) break; const n = Math.min(left, Math.max(0, row.qty)); cost += n * row.gold; taken += n; left -= n; }
+      if (left <= 0 && qty > 0) {
+        const hours = cost / input.goldPerHour;
+        if (hours < best.hours) best = { kind: "market", hours, gold: cost, text: `Markt: ${qty} Stueck, Durchschnitt ${Math.round(cost / qty).toLocaleString("de-DE")} Gold (ab ${Math.round(depthRows[0]!.gold).toLocaleString("de-DE")})`, notes: [] };
+      }
+    }
+    let offer = input.marketPrice?.(item);
+    // Mit echter Tiefe gilt nur sie (kein Phantasiepreis mal Menge); ein eigener Kaufauftrag (label) bleibt ein Weg.
+    if (depthRows && depthRows.length && !offer?.label) offer = null;
     if (offer && offer.gold > 0) {
       const hours = (offer.gold * qty) / input.goldPerHour;
       if ((offer.label ? hours * WTB_FACTOR : hours) < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
