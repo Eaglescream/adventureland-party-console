@@ -325,9 +325,9 @@ export function createGearService(root: string, data: string, port = 3010) {
         res.setHeader("Content-Type", "application/json");
         try {
           const q = new URL(req.url || "", "http://x").searchParams;
-          const rep = await acquisition.report(q.get("fresh") === "1");
+          const rep = await acquisition.report(q.get("fresh") === "1");  // rep.router wird nicht mit ausgegeben
           const item = q.get("item"), monster = q.get("monster"), search = q.get("search");
-          if (item) { const r = rep.items[item]; if (!r) { res.statusCode = 404; res.end(JSON.stringify({ error: "unbekanntes Item" })); } else if (q.get("text") === "1") { res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end(describeItem(r, rep.monsters)); } else res.end(JSON.stringify(r)); }
+          if (item) { const r = rep.items[item]; if (!r) { res.statusCode = 404; res.end(JSON.stringify({ error: "unbekanntes Item" })); } else { const qty = Number(q.get("qty")) || 0, forQty = qty > 1 ? await acquisition.options(item, qty) : null; const view = { ...r, ...(forQty ? { qty, best: forQty[0] ?? null, options: forQty } : {}) }; if (q.get("text") === "1") { res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end((qty > 1 ? `FUER ${qty.toLocaleString("de-DE")} STUECK:\n` : "") + describeItem(view, rep.monsters)); } else res.end(JSON.stringify(view)); } }
           else if (monster) { const m = rep.monsters[monster]; if (!m) { res.statusCode = 404; res.end(JSON.stringify({ error: "Monster ohne bekannte Drops" })); } else res.end(JSON.stringify(m)); }
           else if (search) { const s = search.toLowerCase(); res.end(JSON.stringify(Object.values(rep.items).filter((r) => r.item.includes(s) || r.name.toLowerCase().includes(s)).slice(0, 40).map((r) => ({ item: r.item, name: r.name, best: r.best })))); }
           else if (q.get("all") === "1") { const file = acquisition.persist(rep); res.end(JSON.stringify({ file, items: Object.keys(rep.items).length, monsters: Object.keys(rep.monsters).length })); }
