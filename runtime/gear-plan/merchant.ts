@@ -47,7 +47,9 @@ function find(state: AnyObj, merchant: string, name: string, level: number, used
 export const CRAFT_PER_RUN = 3;
 /** Hoechstmenge fuer einen automatisch angelegten Kaufauftrag (WTB) auf ein Grundteil. */
 export const BID_MAX_QTY = 10;
-export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; shopSells?: (item: string) => boolean; bidPrice?: (item: string, qty?: number) => { price: number; why: string } | null } = {}): MerchantStep[] {
+/** Massen-Posten: ab so vielen Stueck, je Auftrag, hoechstens so viele Auftraege auf einmal (Standplaetze sind knapp) und je Durchlauf neu. */
+export const MASS_QTY = 100, MASS_BID_QTY = 20, MASS_BIDS_OPEN_MAX = 4, MASS_BIDS_PER_RUN = 2;
+export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, shopping: ShoppingEntry[] = [], opts: { maxCraftRouteHours?: number; shopSells?: (item: string) => boolean; bidPrice?: (item: string, qty?: number) => { price: number; why: string } | null; massBid?: (item: string, hoursPerPiece: number, qty: number) => { price: number; why: string } | null } = {}): MerchantStep[] {
   const merchant: string | undefined = state.merchantCharacter;
   if (!merchant) return [];
   const out: MerchantStep[] = [];
@@ -247,6 +249,21 @@ export function planMerchant(rows: NeedRow[], state: AnyObj, decide?: Decide, sh
     const offer = opts.bidPrice?.(e.item, e.qty);
     if (!offer) continue;
     out.push({ kind: "bid", character: merchant, target: e.characters[0] || merchant, item: { name: e.item }, price: offer.price, quantity: e.qty, why: `Kaufauftrag ${e.qty}x ${e.item} bis ${offer.price.toLocaleString("de-DE")} Gold (${offer.why})` });
+  }
+  // Massen-Posten (Drop/Zone, auch "slow"): das Farmen dauert Stunden, ein kleiner Dauerauftrag unter dem Farmwert faengt Verkaeufer ab (nimmt auch +1/+2).
+  {
+    const bids = state.standBids || {};
+    let open = Object.keys(bids).length, added = 0;
+    const mass = shopping.filter((e) => (e.status === "farm" || e.status === "slow") && (e.route.kind === "drop" || e.route.kind === "zone") && e.qty >= MASS_QTY && Number.isFinite(e.hours) && e.hours > 0).sort((a, b) => b.hours - a.hours);
+    for (const e of mass) {
+      if (open >= MASS_BIDS_OPEN_MAX || added >= MASS_BIDS_PER_RUN) break;
+      if (bids[e.item]) continue;
+      const qty = Math.min(MASS_BID_QTY, e.qty);
+      const offer = opts.massBid?.(e.item, e.hours / e.qty, qty);
+      if (!offer) continue;
+      out.push({ kind: "bid", character: merchant, target: e.characters[0] || merchant, item: { name: e.item }, price: offer.price, quantity: qty, why: offer.why });
+      open++; added++;
+    }
   }
   // NPC-Verkaufsregeln fuer Zutaten werden nie unter den Bedarf der machbaren Craft-Routen gesenkt (keep = Bedarf), erst dann wird weiterverkauft.
   const demand = new Map<string, number>();

@@ -308,3 +308,19 @@ test('Schritte, die Regeln/Markierungen umschreiben, warten auf einen freien Hae
   }
   for (const kind of ['rule', 'bid', 'buy', 'give', 'withdraw', 'equip']) assert.equal(deferWhileMerchantWorks(kind, job), false, kind + ' aendert keine Markierungen');
 });
+
+test('Massen-Posten (viele Stueck, zaehe Drops): kleiner Dauer-Kaufauftrag fuer Verkaeufer, hoechstens ein paar gleichzeitig', () => {
+  const { planMerchant } = require('../../runtime/gear-plan/merchant.ts');
+  const entry = (item, qty, kind = 'drop', status = 'farm') => ({ item, qty, characters: ['E'], status, hours: qty / 20, maxLevel: 4, scrollHours: 0, route: { kind, hours: qty / 20, text: 'x' } });
+  const massBid = (item, hoursPerPiece, qty) => item === 'noref' ? null : { price: 1000, why: 'Massen-Posten: Sichtung' };
+  const run = (shopping, standBids = {}) => planMerchant([], { merchantCharacter: 'M', characters: { M: { items: [] } }, standBids }, undefined, shopping, { massBid }).filter((s) => s.kind === 'bid');
+  const one = run([entry('dexearring', 1897)]);
+  assert.equal(one.length, 1); assert.equal(one[0].quantity, 20); assert.equal(one[0].price, 1000); assert.match(one[0].why, /Massen/);
+  assert.equal(run([entry('dexearring', 50)]).length, 0, 'unter 100 Stueck ist es kein Massen-Posten');
+  assert.equal(run([entry('dexearring', 1897)], { dexearring: { price: 1, quantity: 5 } }).length, 0, 'vorhandener Auftrag bleibt');
+  assert.equal(run([entry('noref', 1897)]).length, 0, 'ohne Beleg kein Auftrag');
+  assert.equal(run([entry('dexearring', 1897, 'market')]).length, 0, 'wo der Markt schon der Weg ist, gilt die normale Regel');
+  assert.equal(run([entry('dexearring', 1897, 'drop', 'slow')]).length, 1, 'auch zu langsame Posten (slow) sind genau die Kandidaten');
+  assert.equal(run([entry('a', 1000), entry('b', 1000), entry('c', 1000), entry('d', 1000)]).length, 2, 'je Durchlauf hoechstens 2 neue');
+  assert.equal(run([entry('a', 1000), entry('b', 1000)], { x: {}, y: {}, z: {}, w: {} }).length, 0, 'bei 4 offenen Auftraegen kein weiterer (Standplaetze sind knapp)');
+});

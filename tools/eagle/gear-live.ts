@@ -8,7 +8,7 @@ import { goldPerHour } from "../../runtime/gear-plan/rates.ts";
 import { measuredKph, type KillLedger } from "../../runtime/gear-plan/kills.ts";
 import { levelCost } from "../../runtime/gear-plan/levels.ts";
 import { createMarketBuyer, type Listing } from "../../runtime/gear-plan/market-buy.ts";
-import { bidOffer } from "../../runtime/gear-plan/buy-guard.ts";
+import { bidOffer, massBidOffer } from "../../runtime/gear-plan/buy-guard.ts";
 import { loadNative } from "./gear-power.ts";
 import { score } from "../../runtime/gear-plan/rank.ts";
 import { decideStep, stepChance, OFFERING_IDS, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
@@ -100,7 +100,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; spotMode?: "auto" | "aoe" | "single"; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number; router: RouterFn; G: AnyObj; catalog: Map<string, AnyObj>; bestiary: Map<string, Bestiary> }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; spotMode?: "auto" | "aoe" | "single"; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; massBid: (item: string, hoursPerPiece: number, qty: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number; router: RouterFn; G: AnyObj; catalog: Map<string, AnyObj>; bestiary: Map<string, Bestiary> }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -261,8 +261,17 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     const offer = bidOffer({ ref, recent, goldPerHour: gold.value, qty, bankGold: Number.isFinite(bank) ? bank : null, committed, budgetPct: opts.buyBudgetPct ?? 5, priceFactor: opts.buyPriceFactor ?? 1.25, maxHours: BID_MAX_HOURS });
     return "price" in offer ? offer : null;
   };
+  // Massen-Posten: Dauerauftrag mit Belegpreis (billigste je gesehene Stufe 0 bis +2) und Deckel unter dem Farmwert.
+  const massBid = (item: string, hoursPerPiece: number, qty: number): { price: number; why: string } | null => {
+    const h = history[item] || {};
+    const committed = Object.values((state.standBids || {}) as Record<string, AnyObj | undefined>).reduce((sum, b) => sum + (b && Number(b.quantity) > 0 ? Number(b.price) * Number(b.quantity) : 0), 0);
+    const bank = Number((state.bankSnapshot as AnyObj | null | undefined)?.gold);
+    const offer = massBidOffer({ lowest0: Number(h.lowest) > 0 ? Number(h.lowest) : null, lowestLevel: Number(h.lowestLevel) || 0, worthGold: hoursPerPiece * gold.value, goldPerHour: gold.value, qty,
+      bankGold: Number.isFinite(bank) ? bank : null, committed, budgetPct: opts.buyBudgetPct ?? 5 });
+    return "price" in offer ? offer : null;
+  };
   const shopSells = (item: string): boolean => (Object.values(G.npcs || {}) as AnyObj[]).some((n) => Array.isArray(n?.items) && n.items.includes(item) && Number(G.items?.[item]?.g) > 0);
-  return { ...result, bidPrice, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size, router: route, G, catalog, bestiary };
+  return { ...result, bidPrice, massBid, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size, router: route, G, catalog, bestiary };
 }
 
 /** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */

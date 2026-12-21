@@ -29,3 +29,21 @@ test('Budget: offene Auftraege plus neuer Auftrag duerfen den Anteil am Bankgold
 test('ohne Bezug oder Goldrate kein Auftrag', () => {
   assert.ok(bidOffer(base({ ref: null })).refused); assert.ok(bidOffer(base({ goldPerHour: 0 })).refused);
 });
+
+const { massBidOffer } = require('../../runtime/gear-plan/buy-guard.ts');
+const mass = (o = {}) => ({ lowest0: 20520, lowestLevel: 0, worthGold: 311000, goldPerHour: 6_000_000, qty: 20, bankGold: null, committed: 0, budgetPct: 10, ...o });
+test('Massen-Auftrag: Preis = doppelter niedrigster +0-Preis, nie ueber 60 % des Farmwerts', () => {
+  assert.equal(massBidOffer(mass()).price, 41040);
+  assert.equal(massBidOffer(mass({ worthGold: 30000 })).price, 18000, 'Farmwert 30.000 -> hoechstens 18.000');
+});
+test('Massen-Auftrag: ohne Sichtung einer Stufe 0 bis +2 gibt es keinen Auftrag (kein Beleg fuer Verkaeufer)', () => {
+  assert.ok('refused' in massBidOffer(mass({ lowest0: null })));
+  assert.ok('refused' in massBidOffer(mass({ lowestLevel: 4 })));
+  assert.ok('price' in massBidOffer(mass({ lowestLevel: 2 })), '+2 zaehlt, der Auftrag nimmt hoehere Stufen an');
+});
+test('Massen-Auftrag: Budget (Prozent vom Bankgold, offene Auftraege zaehlen) und unrealistisch teure Farmwerte werden beachtet', () => {
+  assert.ok('refused' in massBidOffer(mass({ bankGold: 1_000_000, budgetPct: 10 })), '41.040 x 20 = 820.800 ueber 100.000');
+  assert.ok('price' in massBidOffer(mass({ bankGold: 100_000_000, budgetPct: 10 })));
+  assert.ok('refused' in massBidOffer(mass({ bankGold: 100_000_000, committed: 9_500_000 })));
+  assert.ok('refused' in massBidOffer(mass({ worthGold: 0 })), 'ohne Farmwert kein Vergleich');
+});
