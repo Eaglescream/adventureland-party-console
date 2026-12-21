@@ -12,7 +12,8 @@ import { bidOffer } from "../../runtime/gear-plan/buy-guard.ts";
 import { loadNative } from "./gear-power.ts";
 import { score } from "../../runtime/gear-plan/rank.ts";
 import { decideStep, stepChance, OFFERING_IDS, type Decision, type OfferingId } from "../../runtime/gear-plan/worth.ts";
-import { createRouter, type Bestiary, type DropRow } from "../../runtime/gear-plan/sources.ts";
+import { createRouter, type Bestiary, type DropRow, type RouterFn } from "../../runtime/gear-plan/sources.ts";
+import { exchangeIndex, dismantleIndex } from "../../runtime/gear-plan/acquisition.ts";
 import { SLOT_KEYS, type Assignment, type GearPlan } from "../../runtime/gear-plan/types.ts";
 
 type AnyObj = Record<string, any>;
@@ -99,7 +100,7 @@ export function readParty(state: AnyObj, G: AnyObj): Party {
 
 export function gameData2(root: string): AnyObj { return loadG(root); }
 
-export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; spotMode?: "auto" | "aoe" | "single"; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number }> {
+export async function liveNeeds(opts: { root: string; data: string; base: string; plans: GearPlan[]; assignments: Assignment[]; maxHoursPerItem: number; buyBudgetPct?: number; buyPriceFactor?: number; spotMode?: "auto" | "aoe" | "single"; exclude?: string[]; ledger: { samples: { at: number; gold: number }[] }; kills: KillLedger }): Promise<NeedsResult & { bidPrice: (item: string, qty?: number) => { price: number; why: string } | null; shopSells: (item: string) => boolean; dps: number; luck: number; parallel: number; goldPerHour: number; goldMeasured: boolean; goldSpanHours: number; killsMeasured: number; router: RouterFn; G: AnyObj; catalog: Map<string, AnyObj>; bestiary: Map<string, Bestiary> }> {
   const G = loadG(opts.root);
   const state = (await (await fetch(`${opts.base}/party-api/state`)).json()) as AnyObj;
   const { chars, stock, fighters, luck, parallel } = readParty(state, G);
@@ -140,8 +141,12 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     }),
   };
   const now = Date.now();
+  const exchangeBy = exchangeIndex(G), dismantleBy = dismantleIndex(G);
   const route = createRouter({
     parallel,
+    // Zufallstausch (Boxen/Edelsteine) und Zerlegen als zusaetzliche Wege (Erwartungswert, mit Zufallsaufschlag).
+    exchange: (item) => exchangeBy[item] ?? [],
+    dismantle: (item) => dismantleBy[item] ?? [],
     measuredKph: (monster) => { const m = measuredKph(opts.kills, monster, parallel, now); return m ? { perHour: m.perHour, kills: m.kills } : null; },
     // Echte Angebote (Stufe 0) mit Stueckzahl: Staffelpreis statt "billigster Preis mal beliebige Menge". Phantasiepreise (>= 1e10) zaehlen nicht.
     marketDepth: (item) => {
@@ -257,7 +262,7 @@ export async function liveNeeds(opts: { root: string; data: string; base: string
     return "price" in offer ? offer : null;
   };
   const shopSells = (item: string): boolean => (Object.values(G.npcs || {}) as AnyObj[]).some((n) => Array.isArray(n?.items) && n.items.includes(item) && Number(G.items?.[item]?.g) > 0);
-  return { ...result, bidPrice, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size };
+  return { ...result, bidPrice, shopSells, dps, luck, parallel, goldPerHour: gold.value, goldMeasured: gold.measured, goldSpanHours: gold.spanHours, killsMeasured: seen.size, router: route, G, catalog, bestiary };
 }
 
 /** Offering-Check fuer die Haendler-Routine: Preise vom Markt (sonst Spieldaten), Vorrat aus dem Zustand. */

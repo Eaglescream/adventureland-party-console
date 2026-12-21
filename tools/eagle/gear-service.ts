@@ -15,6 +15,7 @@ import { apply, describe, farmGate, normalizeSettings, type Action } from "../..
 import type { GameItems } from "../../runtime/gear-plan/validate.ts";
 import type { Assignment, GearPlan, GearSettings } from "../../runtime/gear-plan/types.ts";
 import { gameData2, liveNeeds, readParty, liveDecider } from "./gear-live.ts";
+import { createAcquisition, describeItem } from "./acquisition-service.ts";
 import { planMove } from "./gear-drive.ts";
 import { appendFileSync, rmSync } from "node:fs";
 import { chooseFarmTarget, shouldKeepSticky } from "../../runtime/gear-plan/farm.ts";
@@ -316,8 +317,24 @@ export function createGearService(root: string, data: string, port = 3010) {
     let text = ""; for await (const chunk of req) text += chunk;
     try { return JSON.parse(text || "{}"); } catch { return {}; }
   }
+  const acquisition = createAcquisition({ root, data, port, exclude: () => blockedNow(), ledger: readLedger, kills: readKills, deathRate: (id, attack) => monsterDeathRate(dangerDb ?? readDanger(), id, attack) });
   return {
     async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+      if (pathname === "/eagle/item-sources") {
+        // Beschaffungswissen: ?item=<id> | ?monster=<id> | ?search=<Text> | ?all=1 (schreibt data/item-acquisition.json) | &text=1 fuer Klartext.
+        res.setHeader("Content-Type", "application/json");
+        try {
+          const q = new URL(req.url || "", "http://x").searchParams;
+          const rep = await acquisition.report(q.get("fresh") === "1");
+          const item = q.get("item"), monster = q.get("monster"), search = q.get("search");
+          if (item) { const r = rep.items[item]; if (!r) { res.statusCode = 404; res.end(JSON.stringify({ error: "unbekanntes Item" })); } else if (q.get("text") === "1") { res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end(describeItem(r, rep.monsters)); } else res.end(JSON.stringify(r)); }
+          else if (monster) { const m = rep.monsters[monster]; if (!m) { res.statusCode = 404; res.end(JSON.stringify({ error: "Monster ohne bekannte Drops" })); } else res.end(JSON.stringify(m)); }
+          else if (search) { const s = search.toLowerCase(); res.end(JSON.stringify(Object.values(rep.items).filter((r) => r.item.includes(s) || r.name.toLowerCase().includes(s)).slice(0, 40).map((r) => ({ item: r.item, name: r.name, best: r.best })))); }
+          else if (q.get("all") === "1") { const file = acquisition.persist(rep); res.end(JSON.stringify({ file, items: Object.keys(rep.items).length, monsters: Object.keys(rep.monsters).length })); }
+          else res.end(JSON.stringify({ at: rep.at, items: Object.keys(rep.items).length, monsters: Object.keys(rep.monsters).length, hint: "?item=<id>&text=1, ?monster=<id>, ?search=<Text>, ?all=1" }));
+        } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) })); }
+        return true;
+      }
       if (pathname === "/eagle/gear-blocked") {
         res.setHeader("Content-Type", "application/json");
         try {

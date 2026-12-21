@@ -14,7 +14,7 @@ export interface Recipe { items?: [number, string, number?][]; cost?: number; qu
 export interface FarmTarget { monsterId: string; mapId?: string; item: string; qty: number; hours: number; attack: number; hp: number; /** Spielweise, mit der die Stunden gerechnet sind (nur mit AOE-Modell gesetzt). */ mode?: "aoe" | "single" }
 
 export interface Route {
-  kind: "drop" | "zone" | "craft" | "npc" | "market" | "none";
+  kind: "drop" | "zone" | "craft" | "npc" | "market" | "exchange" | "dismantle" | "none";
   hours: number;
   text: string;
   gold?: number;
@@ -27,6 +27,8 @@ export interface Route {
   /** Craft: so viele Stueck lassen sich sofort aus dem Bestand herstellen (alle direkten Zutaten da, keine Zutat mit Stufe). */
   craftNow?: number;
 }
+/** Zufallstausch ist im Mittel richtig, im Einzelfall Glueck: Aufschlag auf die Stunden, damit ein sicherer Weg vorgeht. */
+export const EXCHANGE_FACTOR = 1.5;
 export const NO_ROUTE: Route = { kind: "none", hours: Infinity, text: "keine farmbare Quelle" };
 
 export interface RouterInput {
@@ -54,6 +56,10 @@ export interface RouterInput {
   special?: (item: string) => { text: string; /** Tageslimit des Sonderwegs (Stueck je Tag): daraus folgen die Tage fuer den Bedarf. */ perDay?: number } | null;
   /** Gesperrte Monster (Tod beim Farmen, Sperrliste): sie zaehlen nicht als Quelle, die Route weicht auf das naechstbeste aus. */
   exclude?: (monsterId: string) => boolean;
+  /** Zufallstausch: Boxen/Edelsteine (`via`), `need` Kopien je Tausch, Trefferchance `p` je Tausch (Gewicht / Summe der Gewichte aus G.drops), `qty` Stueck je Treffer. */
+  exchange?: (item: string) => { via: string; p: number; need: number; qty?: number }[];
+  /** Zerlegen: das Teil `from` liefert beim Zerlegen `yield` Stueck dieses Items und kostet `cost` Gold je Zerlegung. */
+  dismantle?: (item: string) => { from: string; yield: number; cost: number }[];
   /** Wie viele Ziele die Gruppe gleichzeitig trifft (Flaechenschaden, mehrere Kaempfer). Standard 3. */
   parallel?: number;
   /** Anteil der theoretischen Respawn-Rate, der real erreicht wird. Standard 0,48 (gemessen: Tiny Crab 5,75 von 12 Kills/s). */
@@ -82,11 +88,17 @@ export function isBoss(m?: Bestiary): boolean {
 /** Zwischenschritte, die ein zufaelliges Teil liefern (Kisten und Edelsteine zum Eintauschen). */
 const RANDOM_EXCHANGE = /(^|_)(weaponbox|armorbox|jewellerybox|gem[0-3]|gemfragment)$/;
 
-export function createRouter(input: RouterInput): (item: string, qty?: number, owned?: Record<string, number>) => Route {
+export type RouterFn = ((item: string, qty?: number, owned?: Record<string, number>) => Route) & {
+  /** Alle Wege zu einem Item (je Monster, Laden, Markt, Craft, Tausch, Zerlegen), schnellster zuerst. */
+  alternatives: (item: string, qty?: number) => Route[];
+};
+export function createRouter(input: RouterInput): RouterFn {
   const ceiling = input.killsCeiling ?? Infinity;
   const parallel = input.parallel ?? 3;
   const efficiency = input.respawnEfficiency ?? 0.48;
   const memo = new Map<string, Route>();
+  let collector: Route[] | null = null, collectItem = "";
+  const collect = (item: string, cand: Route) => { if (collector && item === collectItem) collector.push(cand); };
 
   function killsPerHourMode(monsterId: string, mapId?: string): { kph: number; mode?: "aoe" | "single" } {
     const m = input.bestiary.get(monsterId);
@@ -141,15 +153,17 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         continue;
       }
       const hours = qty / (perKill * kph);
-      if (hours < best.hours) {
+      {
         const via = (d.acquisitionPath || []).slice(0, -1).join(" > ");
         const def = (m!.definition || {}) as { attack?: number; hp?: number };
-        best = {
+        const cand: Route = {
           kind: d.sourceType === "zone" ? "zone" : "drop", hours,
           text: `${d.monsterName || d.monsterId}${d.mapName ? " in " + d.mapName : ""}: 1 je ${Math.round(1 / perKill).toLocaleString("de-DE")} Kills, ${Math.round(kph).toLocaleString("de-DE")} Kills/h${input.measuredKph?.(d.monsterId!) ? " (gemessen)" : km.mode === "aoe" ? " (geschaetzt, AOE)" : " (geschaetzt)"}, HP ${Math.round((Number(m!.hp ?? def.hp) || 0) / 1000)}k, Atk ${Number(def.attack) || "?"}${via ? ", ueber " + via : ""}`,
           notes: [],
           targets: [{ monsterId: d.monsterId!, mapId: d.sourceType === "zone" ? d.mapId : undefined, item, qty, hours, attack: Number(def.attack) || 0, hp: Number(m!.hp ?? def.hp) || 0, ...(km.mode ? { mode: km.mode } : {}) }],
         };
+        collect(item, cand);
+        if (hours < best.hours) best = cand;
       }
     }
     if (excluded) {
@@ -172,7 +186,9 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     const price = input.shopPrice(item);
     if (price != null) {
       const hours = (price * qty) / input.goldPerHour;
-      if (hours < best.hours) best = { kind: "npc", hours, gold: price * qty, text: `Laden: ${price.toLocaleString("de-DE")} Gold je Stueck` };
+      const cand: Route = { kind: "npc", hours, gold: price * qty, text: `Laden: ${price.toLocaleString("de-DE")} Gold je Stueck` };
+      collect(item, cand);
+      if (hours < best.hours) best = cand;
     }
     const depthRows = input.marketDepth?.(item);
     if (depthRows && depthRows.length) {
@@ -181,7 +197,9 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
       for (const row of depthRows) { if (left <= 0) break; const n = Math.min(left, Math.max(0, row.qty)); cost += n * row.gold; taken += n; left -= n; }
       if (left <= 0 && qty > 0) {
         const hours = cost / input.goldPerHour;
-        if (hours < best.hours) best = { kind: "market", hours, gold: cost, text: `Markt: ${qty} Stueck, Durchschnitt ${Math.round(cost / qty).toLocaleString("de-DE")} Gold (ab ${Math.round(depthRows[0]!.gold).toLocaleString("de-DE")})`, notes: [] };
+        const cand: Route = { kind: "market", hours, gold: cost, text: `Markt: ${qty} Stueck, Durchschnitt ${Math.round(cost / qty).toLocaleString("de-DE")} Gold (ab ${Math.round(depthRows[0]!.gold).toLocaleString("de-DE")})`, notes: [] };
+        collect(item, cand);
+        if (hours < best.hours) best = cand;
       }
     }
     let offer = input.marketPrice?.(item);
@@ -189,7 +207,9 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     if (depthRows && depthRows.length && !offer?.label) offer = null;
     if (offer && offer.gold > 0) {
       const hours = (offer.gold * qty) / input.goldPerHour;
-      if ((offer.label ? hours * WTB_FACTOR : hours) < best.hours) best = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
+      const cand: Route = { kind: "market", hours, gold: offer.gold * qty, text: `${offer.label || "Markt: ab"} ${Math.round(offer.gold).toLocaleString("de-DE")} Gold${offer.level ? ` (Stufe +${offer.level})` : ""}`, notes: [] };
+      collect(item, cand);
+      if ((offer.label ? hours * WTB_FACTOR : hours) < best.hours) best = cand;
     }
     const recipe = input.craft[item];
     if (recipe && depth < 4 && !special) {
@@ -222,8 +242,35 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
         if (lvl) notes.push(`${id} wird auf Stufe +${lvl} gebraucht (Compound/Upgrade)`);
       }
       if (recipe.quest) notes.push(`Quest-Rezept (${recipe.quest}), nur ueber den NPC`);
-      if (feasible && hours < (best.kind === "market" && /^WTB/.test(best.text) ? best.hours * WTB_FACTOR : best.hours)) best = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
+      const craftCand: Route = { kind: "craft", hours, text: `Craft: ${parts.join(", ")}`, notes, targets, ...(Object.keys(uses).length ? { uses } : {}), needs, ...(Number.isFinite(craftNow) && craftNow > 0 ? { craftNow: Math.min(craftNow, qty) } : {}) };
+      if (feasible) collect(item, craftCand);
+      if (feasible && hours < (best.kind === "market" && /^WTB/.test(best.text) ? best.hours * WTB_FACTOR : best.hours)) best = craftCand;
       else if (!feasible && best.kind === "none") best = { ...NO_ROUTE, text: `Craft moeglich, aber Zutat nicht farmbar: ${missing.join(", ")}` };
+    }
+    if (!special && depth < 3) {
+      for (const ex of input.exchange?.(item) ?? []) {
+        if (!(ex.p > 0) || !(ex.need > 0)) continue;
+        const copy = route(ex.via, 1, depth + 1);
+        if (copy.kind === "none" || !Number.isFinite(copy.hours)) continue;
+        const tries = qty / (ex.p * (ex.qty || 1)), copies = tries * ex.need;
+        const hours = copies * copy.hours * EXCHANGE_FACTOR;
+        const cand: Route = { kind: "exchange", hours, ...(copy.gold ? { gold: copy.gold * copies } : {}),
+          text: `Zufallstausch: ${ex.need}x ${ex.via} je Tausch, ${(ex.p * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} % Treffer, im Mittel ${Math.ceil(tries).toLocaleString("de-DE")} Tausche = ${Math.ceil(copies).toLocaleString("de-DE")}x ${ex.via} (Kopie: ${copy.text})`,
+          notes: ["Zufall: nur im Mittel planbar"], targets: (copy.targets || []).map((t) => ({ ...t, item: ex.via, qty: t.qty * copies, hours: t.hours * copies })) };
+        collect(item, cand);
+        if (hours < best.hours) best = cand;
+      }
+      for (const dm of input.dismantle?.(item) ?? []) {
+        if (!(dm.yield > 0)) continue;
+        const piece = route(dm.from, 1, depth + 1);
+        if (piece.kind === "none" || !Number.isFinite(piece.hours)) continue;
+        const runs = Math.ceil(qty / dm.yield);
+        const hours = runs * (piece.hours + (Number(dm.cost) || 0) / input.goldPerHour);
+        const cand: Route = { kind: "dismantle", hours, text: `Zerlegen: ${runs}x ${dm.from} (liefert ${dm.yield} je Zerlegung, ${(Number(dm.cost) || 0).toLocaleString("de-DE")} Gold; ${dm.from}: ${piece.text})`, notes: [],
+          targets: (piece.targets || []).map((t) => ({ ...t, item: dm.from, qty: t.qty * runs, hours: t.hours * runs })) };
+        collect(item, cand);
+        if (hours < best.hours) best = cand;
+      }
     }
     if (special && best.kind === "none") best = { ...NO_ROUTE, text: special.text };
     const season = input.seasonal?.(item);
@@ -231,5 +278,12 @@ export function createRouter(input: RouterInput): (item: string, qty?: number, o
     memo.set(key, best);
     return best;
   }
-  return (item, qty = 1, owned) => route(item, qty, 0, owned);
+  const fn = ((item: string, qty = 1, owned?: Record<string, number>) => route(item, qty, 0, owned)) as RouterFn;
+  fn.alternatives = (item, qty = 1) => {
+    memo.delete(`${item}x${qty}`);
+    collector = []; collectItem = item;
+    try { route(item, qty, 0); return collector.filter((r) => r.kind !== "none" && Number.isFinite(r.hours)).sort((a, b) => a.hours - b.hours); }
+    finally { collector = null; collectItem = ""; memo.delete(`${item}x${qty}`); }
+  };
+  return fn;
 }
