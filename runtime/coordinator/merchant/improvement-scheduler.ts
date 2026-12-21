@@ -59,7 +59,10 @@ function canReceiveCompoundInputs(status: Status): boolean {
 }
 
 /** Translate inventory evaluations into durable rules and serialized merchant work. */
+/** Auto-Exchange fuer den Haendler: hoechstens eine Fahrt je 15 Minuten, ausser 40 Tausche liegen schon bereit. Jede Fahrt schliesst den Stand (nach Winterland und zurueck). */
+export const EXCHANGE_COOLDOWN_MS = 15 * 60_000, EXCHANGE_BATCH_NOW = 40;
 export function createImprovementScheduler(state: SchedulerState, ports: SchedulerPorts) {
+  let lastExchangeAt = -Infinity;
   let reservationError = "";
   function reportReservationError(): void {
     const error = craftProtection(state).error || "";
@@ -170,6 +173,9 @@ export function createImprovementScheduler(state: SchedulerState, ports: Schedul
       [state.merchantCurrent, ...state.merchantQueue].some((job) => job?.reason === "exchange")
     )
       return false;
+    const batch = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
+    if (ports.now() - lastExchangeAt < EXCHANGE_COOLDOWN_MS && batch < EXCHANGE_BATCH_NOW) return false;
+    lastExchangeAt = ports.now();
     state.merchantQueue.push(
       ports.stamp({
         id: "merchant-" + ports.now() + "-" + ports.nextCommand(),

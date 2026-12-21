@@ -82,3 +82,17 @@ test('missing bank panes and empty entries do not hide a valid compound triplet'
  assert.deepEqual(f.calls,[[['M'],'auto compound']]);
  assert.equal(f.state.bankSnapshot.packs.items0,undefined);
 });
+test('automatic exchange is batched: at most one trip per 15 minutes unless 40+ exchanges are ready (the stand stays open longer)',()=>{
+ const state={merchantCharacter:'M',merchantAutomations:{},bankSnapshot:{packs:{}},autoCompounds:{},autoExchanges:{k:{name:'mistletoe',level:0}},merchantCatalog:{exchangeable:[{id:'mistletoe',level:0,required:1}]},merchantCurrent:null,merchantQueue:[],production:{attempts:{}}};
+ let clock=1_000_000;
+ const service=createImprovementScheduler(state,{now:()=>clock,nextCommand:()=>clock,stamp:job=>({...job,priority:9}),queue:()=>{},persist:()=>{},log:()=>{}});
+ const inv=(n)=>({name:'M',items:[{slot:0,item:{name:'mistletoe',q:n}}].concat(Array(41).fill(null))});
+ assert.equal(service.exchange(inv(3)),true,'first trip goes immediately');
+ state.merchantQueue.length=0;
+ clock+=5*60_000; assert.equal(service.exchange(inv(4)),false,'5 min later: wait and collect');
+ clock+=9*60_000; assert.equal(service.exchange(inv(6)),false,'14 min after the last trip: still waiting');
+ clock+=2*60_000; assert.equal(service.exchange(inv(8)),true,'16 min after the last trip: go');
+ state.merchantQueue.length=0;
+ clock+=60_000; assert.equal(service.exchange(inv(39)),false,'39 exchanges ready 1 min later: still below the batch size');
+ assert.equal(service.exchange(inv(40)),true,'40 exchanges ready: go at once');
+});

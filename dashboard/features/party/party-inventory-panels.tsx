@@ -524,6 +524,7 @@ function PartyInventoryPanelsConnected({ base }: { base: PartyConsoleModel }) {
               ? state.characters[state.merchantCharacter]
               : undefined
           }
+          merchantBusy={state.merchantCurrent?.reason ?? null}
           bank={state.bank}
           bankGold={state.bankGold}
           listings={standListings}

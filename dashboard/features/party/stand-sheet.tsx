@@ -125,6 +125,8 @@ export const StandSheet = memo(function StandSheet({
 
   merchant,
 
+  merchantBusy,
+
   bank,
   bankGold,
 
@@ -183,6 +185,9 @@ export const StandSheet = memo(function StandSheet({
   onMarketOpenChange: (open: boolean) => void;
 
   merchant?: Char;
+
+  /** Was der Haendler gerade erledigt (Exchange, NPC-Verkaeufe, Nachkauf ...): dann ist der Stand zu, die Angebote bleiben stehen. */
+  merchantBusy?: string | null;
 
   bank?: BankSnapshot | null;
   bankGold?: number | null;
@@ -1832,7 +1837,7 @@ export const StandSheet = memo(function StandSheet({
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-base font-semibold text-amber-200">Items for sale · {occupancy.sales}/16 slots</h2>
               <span className={`text-xs font-semibold ${merchant?.standOpen ? 'text-emerald-300' : 'text-red-300'}`}>
-                {merchant?.standOpen === true ? 'Stand open' : merchant?.standOpen === false ? 'Stand closed' : 'Stand status unknown'}
+                {merchant?.standOpen === true ? 'Stand open' : merchant?.standOpen === false ? `Stand closed · ${merchantBusy ? `merchant is busy (${merchantBusy})` : 'merchant is away or reopening'}; listings stay and sell again when it reopens` : 'Stand status unknown'}
               </span>
             </div>
 
