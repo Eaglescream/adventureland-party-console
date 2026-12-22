@@ -3,6 +3,8 @@ import type { HuntCycle, HuntStatus, HuntTickPorts, HuntTickState } from "./cont
 import type { ReturnLocation } from "../events/return-types.ts";
 import { createHuntEncounter, reconcileHuntDestination } from "./encounter.ts";
 
+const ASSEMBLY_RETRY_DELAY_MS = 15_000, ASSEMBLY_RETRY_LIMIT = 3;
+
 export function createHuntTravel(state: HuntTickState, ports: HuntTickPorts) {
   const encounter = createHuntEncounter(state, ports);
   function returnIfDue(hunt: HuntCycle): boolean {
@@ -65,6 +67,7 @@ export function createHuntTravel(state: HuntTickState, ports: HuntTickPorts) {
       } else {
         hunt.convoyId = null;
         hunt.stage = "at-daisy";
+        delete hunt.assemblyRetries;
         if(hunt.travelCheckpoint)hunt.travelCheckpoint.completedAt=ports.now();
         ports.processDaisy(hunt);
       }
@@ -101,6 +104,7 @@ export function createHuntTravel(state: HuntTickState, ports: HuntTickPorts) {
     hunt.originArrivedAt = ports.now();
     hunt.stage = "farming";
     delete hunt.travelCause;
+    delete hunt.assemblyRetries;
     return false;
   }
 
@@ -261,10 +265,30 @@ export function createHuntTravel(state: HuntTickState, ports: HuntTickPorts) {
     if (temporaryStop(hunt)) return;
     if (combatEvent(hunt) || state.eventReturn) return;
     if (returnFromMission(hunt)) return;
+    if (retryFailedAssembly(hunt)) return;
     if (hunt.stage === "paused-event") { resumeEvent(hunt); return; }
     if (reconcileDestination(hunt)) return;
     if (daisy(hunt) || mission(hunt)) return;
     farm(hunt);
+  }
+  /** A rally that never got acknowledged (seen right after a Cave release) has no other retry: without this the party stands forever.
+   *  The turn-in ("returning") keeps its own Retry button. */
+  function retryFailedAssembly(hunt: HuntCycle): boolean {
+    const c = state.activeConvoy;
+    if (!["daisy-sync-travel", "mission-travel"].includes(hunt.stage) || !c || c.id !== hunt.convoyId) return false;
+    if (c.purpose !== "monster-hunt" || c.phase !== "failed" || c.failureCode !== "assembly-timeout" || c.communicationHold) return false;
+    if (ports.now() - (c.failedAt || 0) < ASSEMBLY_RETRY_DELAY_MS) return false;
+    if (!ports.fresh(hunt) || hunt.participants.some((name) => !state.statuses[name] || state.statuses[name]!.rip)) return false;
+    if ((hunt.assemblyRetries || 0) >= ASSEMBLY_RETRY_LIMIT) {
+      hunt.message = `Hunt travel held after ${ASSEMBLY_RETRY_LIMIT} retries: ${c.failure}`;
+      return true;
+    }
+    hunt.assemblyRetries = (hunt.assemblyRetries || 0) + 1;
+    ports.cancelConvoy();
+    hunt.convoyId = null;
+    hunt.message = "Retrying the rally for Hunt travel";
+    ports.persist();
+    return true;
   }
   function returnFromMission(hunt: HuntCycle): boolean {
     return ["mission-travel", "farming"].includes(hunt.stage) && ports.fresh(hunt) && returnIfDue(hunt);

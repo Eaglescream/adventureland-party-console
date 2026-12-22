@@ -34,6 +34,8 @@ export interface HuntCycle extends Hunt {
   eventTrips?: import("../events/hunt-trip.ts").HuntEventTrips["huntEventTrips"];
   missionRevision?: number;
   originArrivedAt?: number;
+  /** Rally retries for the current Hunt travel leg. */
+  assemblyRetries?: number;
   loot?: {
     id: string;
     after: number;
