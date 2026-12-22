@@ -1,6 +1,7 @@
 // Crypt-Dienst: /eagle/crypt (GET = Stand, POST = Einstellungen/Aktion). Zaehlt Keys, bewertet die Mobs gegen die Live-Werte der Gruppe
 // und startet Laeufe ueber POST /party-api/dungeon/crypt. Die Kampfentscheidungen (Rueckzug, Ziele) trifft der Charakter selbst.
 import { CRYPT_MOBS, CRYPT_VBAT_CENTER, assessAll, mobsToAvoid, type Fighter } from "../../runtime/dungeons/crypt-assess.ts";
+import { baseStats } from "../../runtime/dungeons/crypt-sim.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -38,8 +39,12 @@ export function fighters(state: AnyObj, now: number): (Fighter & { map: string; 
   const names: string[] = Array.isArray(leader?.gameParty) ? leader.gameParty : [];
   return names.map((name) => {
     const c = state.characters?.[name]; if (!c) return null;
-    return { name, ctype: String(c.ctype), hp: Number(c.max_hp) || 0, hpNow: Number(c.hp) || 0, armor: Number(c.armor) || 0, resistance: Number(c.resistance) || 0,
-      attack: Number(c.attack) || 0, frequency: Number(c.frequency) || 1, map: String(c.map), online: now - Number(c.seenAt || 0) < 15_000 };
+    const s = (c.combatStats || {}) as AnyObj, base = baseStats(c);
+    return { name, ctype: String(c.ctype), hp: Number(c.max_hp) || 0, hpNow: Number(c.hp) || 0, mp: Number(c.max_mp) || 0, ...base,
+      mpCost: Number(s.mpCost) || 0, crit: Number(s.crit) || 0, critDamage: Number(s.critDamage) || 0, lifesteal: Number(s.lifesteal) || 0, manasteal: Number(s.manasteal) || 0,
+      apiercing: Number(s.armorPiercing) || 0, rpiercing: Number(s.resistancePiercing) || 0, evasion: Number(s.evasion) || 0, reflection: Number(s.reflection) || 0, avoidance: Number(s.avoidance) || 0,
+      courage: Number(s.courage) || 2, mcourage: Number(s.magicCourage) || 2, range: Number(c.range) || 0, speed: Number(c.speed) || 60,
+      map: String(c.map), online: now - Number(c.seenAt || 0) < 15_000 };
   }).filter((f): f is NonNullable<typeof f> => !!f && f.ctype !== "merchant");
 }
 
@@ -52,6 +57,12 @@ export function createCryptService(_root: string, data: string, port = 3010) {
     mkdirSync(data, { recursive: true });
     const tmp = file + ".tmp"; writeFileSync(tmp, JSON.stringify({ settings, runsDone: run.runsDone }, null, 1)); renameSync(tmp, file);
   }
+  let cached: { key: string; ratings: ReturnType<typeof assessAll> } | null = null;
+  function rate(party: Fighter[], retreat: number) {
+    const key = JSON.stringify([retreat, party.map((f) => [f.name, f.hp, f.mp, f.armor, f.resistance, f.attack, Math.round(f.frequency * 10), f.mpCost, f.crit, f.lifesteal, f.apiercing, f.rpiercing, f.range])]);
+    if (cached?.key !== key) cached = { key, ratings: assessAll(party, { retreat }) };
+    return cached.ratings;
+  }
   async function api(pathname: string, body?: unknown): Promise<AnyObj> {
     const response = await fetch(`http://127.0.0.1:${port}${pathname}`, body === undefined ? undefined
       : { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${port}` }, body: JSON.stringify(body) });
@@ -61,7 +72,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
   }
   const readState = async () => (await api("/party-api/state")) as AnyObj;
   async function view() {
-    const state = await readState(), now = Date.now(), party = fighters(state, now), keys = countKeys(state), ratings = assessAll(party);
+    const state = await readState(), now = Date.now(), party = fighters(state, now), keys = countKeys(state), ratings = rate(party, settings.minHpPercent / 100);
     return { settings, run, keys, party: party.map((f) => ({ name: f.name, ctype: f.ctype, hp: f.hp, map: f.map, online: f.online })),
       mobs: CRYPT_MOBS.map((m) => ({ ...m, assessment: ratings.find((r) => r.id === m.id) })), selectedSafe: settings.mobs.length > 0 && settings.mobs.every((id) => ratings.find((r) => r.id === id)?.rating !== "red") };
   }
@@ -77,7 +88,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
       const anyInside = party.some((f) => f.map === "crypt");
       if (run.phase === "idle") {
         if (!settings.enabled) { run.message = "Aus"; return; }
-        const keys = countKeys(state), ratings = assessAll(party);
+        const keys = countKeys(state), ratings = rate(party, settings.minHpPercent / 100);
         if (run.runsDone >= settings.maxRuns) { set("idle", `Fertig: ${run.runsDone} Lauf/Laeufe`); return; }
         if (!keys.total) { set("idle", "Keine Keys mehr"); return; }
         if (party.length < 2 || party.some((f) => !f.online)) { set("idle", "Warte auf die Gruppe"); return; }

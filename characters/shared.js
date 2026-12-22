@@ -2977,6 +2977,7 @@
       xpBonus: ((Number(character.xpm) || 1) - 1) * 100,
       combatStats: {
         heal: Number(character.heal) || 0, output: Number(character.output) || 0,
+        fear: Number(character.fear) || 0, courage: Number(character.courage) || 0, magicCourage: Number(character.mcourage) || 0, avoidance: Number(character.avoidance) || 0,
         mpCost: Number(character.mp_cost) || 0, crit: Number(character.crit) || 0,
         critDamage: Number(character.critdamage) || 0, evasion: Number(character.evasion) || 0,
         miss: Number(character.miss) || 0, lifesteal: Number(character.lifesteal) || 0,
