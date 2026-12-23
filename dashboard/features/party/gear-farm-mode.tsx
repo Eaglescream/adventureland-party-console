@@ -23,16 +23,13 @@ export function GearModeButton({ policy, onSelect }: { policy: FarmingPolicy; on
 /** Klartext-Status unter den Modi: was die Gear farm gerade tut, warum, und wie man sie bedient. */
 export function GearModePanel() {
   const { farm, needs, error } = useGearFarm();
-  if (!farm) return null;
+  if (!farm?.enabled) return null;
   const choice = needs?.decision.choice;
   const skipped = needs?.decision.skipped.length ?? 0;
   const steps = needs?.merchant?.slice(0, 3) ?? [];
   return (
     <div className="mt-2 rounded border border-lime-800/70 bg-[#07110f] p-2 text-xs text-emerald-100/80">
-      <p className="font-mono text-[10px] uppercase text-lime-300">Gear farm {farm.enabled ? (farm.dryRun ? "· practice mode" : "· live") : "· off"}</p>
-      {!farm.enabled ? (
-        <p className="mt-1">Off. Pick <b>Gear</b> above to let the party farm the parts your gear plans are missing. Start in practice mode: it only shows what it would do. Plans and settings: the <b>Gear</b> button in the top bar.</p>
-      ) : (
+      <p className="font-mono text-[10px] uppercase text-lime-300">Gear farm {farm.dryRun ? "· practice mode" : "· live"}</p>
         <>
           {farm.dryRun && (
             <p className="mt-1 rounded border border-amber-700/70 bg-amber-950/40 p-1.5 text-amber-100">
@@ -59,7 +56,6 @@ export function GearModePanel() {
           )}
           <p className="mt-1.5 text-emerald-100/45">Plans, safety, market and spot settings: <b>Gear</b> button in the top bar.</p>
         </>
-      )}
       {error && <p className="mt-1 text-rose-300">{error}</p>}
     </div>
   );

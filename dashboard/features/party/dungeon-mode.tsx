@@ -40,13 +40,13 @@ export function DungeonModeButton({ policy, onSelect }: { policy: FarmingPolicy;
 const field = "rounded border border-slate-500 bg-slate-950 px-2 py-1 text-emerald-50";
 export function DungeonModePanel({ catalog }: { catalog: MonsterChoice[] }) {
   const current = useDungeons();
-  if (!current) return null;
+  if (!current?.settings.enabled) return null;
   const { settings, run } = current;
   return (
     <div className="mt-2 rounded border border-rose-800/70 bg-[#07110f] p-2 text-xs text-emerald-100/80">
-      <p className="font-mono text-[10px] uppercase text-rose-300">Dungeons {settings.enabled ? "· on" : "· off"}</p>
+      <p className="font-mono text-[10px] uppercase text-rose-300">Dungeons · on</p>
       <CryptRow />
-      {settings.enabled && <p className="mt-1 text-rose-100">{run.message}</p>}
+      <p className="mt-1 text-rose-100">{run.message}</p>
       <label className="mt-2 flex flex-wrap items-center gap-2">Fallback farm when no run is possible
         <select className={field} value={settings.fallback} onChange={(e) => void patchDungeons({ fallback: e.target.value })}>
           <option value="none">stay where you are</option>
