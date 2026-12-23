@@ -177,6 +177,8 @@ export function createCryptService(_root: string, data: string, port = 3010) {
         }
         await endFallback();
         if (busy) { set("idle", busy); return; }
+        // Ohne laufenden Lauf in der Crypt (z. B. nach einem Neustart): erst heraus, sonst wartet alles bis zum Zeitlimit.
+        if (anyInside) { await api("/party-api/town-party", {}); run = { ...run, phase: "leaving", message: "Hole die Gruppe aus der Crypt" }; return; }
         const holder = Object.keys(keys.holders).find((n) => party.some((f) => f.name === n));
         if (!holder) { fetchingSince ||= now; set("idle", "Warte auf den Key aus der Bank"); await fetchKey(state, party, now); return; }
         fetchingSince = 0; askedAt = 0;
@@ -196,7 +198,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
         if (now - run.startedAt > (settings.scout ? SCOUT_TIMEOUT_MS : RUN_TIMEOUT_MS)) { await api("/party-api/town-party", {}); set("leaving", "Zeitlimit, Rueckzug"); }
         return;
       }
-      if (run.phase === "leaving") { if (!anyInside) { run.runsDone++; save(); set("idle", "Zurueck"); } }
+      if (run.phase === "leaving") { if (!anyInside) { if (run.startedAt) { run.runsDone++; save(); } set("idle", "Zurueck"); } }
     } catch (error) { run.message = `Fehler: ${error instanceof Error ? error.message : String(error)}`; }
     finally { busy = false; }
   }

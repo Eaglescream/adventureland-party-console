@@ -17,7 +17,7 @@ test('Ohne Key bricht der Traeger ab, bevor er laeuft',async()=>{
  const c=world({character:{items:[]}});await assert.rejects(()=>c.cryptEnter({holder:'EagleHeal'}),/No cryptkey/);assert.equal(c.calls.length,0);
 });
 test('Follower tritt der Instanz des Key-Traegers bei (ohne eigenen Key)',async()=>{
- const c=world({character:{name:'EagleMage',items:[]},party:{EagleHeal:{map:'crypt','in':'crypt_77'}}});await c.cryptEnter({holder:'EagleHeal'});
+ const party={};const c=world({character:{name:'EagleMage',items:[]},party});c.sleep=async()=>{party.EagleHeal={map:'crypt','in':'crypt_77'};};await c.cryptEnter({holder:'EagleHeal'});
  assert.equal(c.calls[1][2].place,'crypt');assert.equal(c.calls[1][2].name,'crypt_77');
 });
 
@@ -40,7 +40,9 @@ const vb=(id,x,y,extra)=>Object.assign({type:'monster',mtype:'vbat',x,y,hp:15600
 test('Gefahr: wenig HP, Mitglied tot, nicht gewaehlter Boss in 450 Einheiten',()=>{
  let c=huntWorld({character:{hp:2000},entities:{}});assert.equal(c.cryptThreat({minHp:0.5}),'low HP');
  c=huntWorld({entities:{x:{type:'character',name:'EagleHeal',rip:true}}});assert.match(c.cryptThreat({}),/ally down: EagleHeal/);
- c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:300,y:0,hp:1}}});assert.match(c.cryptThreat({avoid:['a6']}),/boss near: a6/);
+ c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:150,y:0,hp:1}}});assert.match(c.cryptThreat({avoid:['a6']}),/boss near: a6/);
+ c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:400,y:0,hp:1}}});assert.equal(c.cryptThreat({avoid:['a6']}),null,'vorbeilaufender Boss ist kein Fluchtgrund');
+ c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:400,y:0,hp:1,target:'EagleHeal'}}});assert.match(c.cryptThreat({avoid:['a6']}),/boss near: a6/,'hat ein Gruppenmitglied im Visier');
  c=huntWorld({entities:{b:{type:'monster',mtype:'a6',x:900,y:0,hp:1}}});assert.equal(c.cryptThreat({avoid:['a6']}),null);
  c=huntWorld({entities:{b:{type:'monster',mtype:'vbat',x:100,y:0,hp:1}}});assert.equal(c.cryptThreat({avoid:['a6']}),null);
 });
@@ -76,4 +78,19 @@ test('Wartet auf die Gruppe: fehlt jemand nach Ablauf, geht der Charakter wieder
  const gone=huntWorld({party:{EagleRogue:{map:'crypt'},EagleHeal:{map:'cave'}},entities:{}});
  const missing=await gone.cryptWaitForParty({members:['EagleRogue','EagleHeal','EagleMage']});assert.equal(missing,'EagleHeal,EagleMage');
  const ok=huntWorld({party:{EagleRogue:{map:'crypt'},EagleHeal:{map:'crypt'}},entities:{}});assert.equal(await ok.cryptWaitForParty({members:['EagleRogue','EagleHeal']}),'');
+});
+
+test('Ziel: ein Vampireling neben einem nicht gewaehlten Boss wird ausgelassen',()=>{
+ const c=huntWorld({entities:{near:vb('near',100,0),far:vb('far',-600,0),b:{type:'monster',mtype:'a6',x:300,y:0,hp:1}}});
+ assert.equal(c.cryptTarget(['vbat'],['a6']).id,'far');assert.equal(c.cryptTarget(['vbat']).id,'near');
+});
+test('Follower ignoriert die veraltete Instanz aus der Gruppenliste und wartet auf die neue',async()=>{
+ const party={EagleHeal:{map:'crypt','in':'alt_1'}};
+ const c=world({character:{name:'EagleMage',items:[]},party});let n=0;c.sleep=async()=>{if(++n===3)party.EagleHeal={map:'crypt','in':'neu_2'};};
+ await c.cryptEnter({holder:'EagleHeal'});
+ assert.deepEqual(c.calls.filter(x=>x[0]==='emit').map(x=>x[2].name),['neu_2']);
+});
+test('Alle drinnen heisst: in derselben Instanz',async()=>{
+ const other=huntWorld({character:{'in':'neu'},party:{EagleRogue:{map:'crypt','in':'neu'},EagleHeal:{map:'crypt','in':'alt'}},entities:{}});
+ assert.equal(await other.cryptWaitForParty({members:['EagleRogue','EagleHeal']}),'EagleHeal');
 });

@@ -48,3 +48,7 @@ test('Fallback Monster und Hunt',async()=>{
  const b=world({bank:{packs:{}}});await service(b,{fallback:'hunt'});
  assert.ok(b.posts.some(([p,x])=>p==='/party-api/farming-mode'&&x.mode==='hunt'));
 });
+test('Steht nach einem Neustart schon jemand in der Crypt, holt der Dienst ihn zuerst heraus',async()=>{
+ const w=world();w.state.characters.P.items=[{slot:1,item:{name:'cryptkey',q:2}}];w.state.characters.M.map='crypt';
+ await service(w);assert.deepEqual(w.posts.map(([p])=>p),['/party-api/town-party']);
+});

@@ -15249,12 +15249,16 @@
     return promise;
   }
   // Crypt: der Key-Traeger oeffnet die Instanz an der Tuer auf `cave`, die anderen treten ihr bei (kein Key noetig).
+  var cryptLastInstance = null;
   async function cryptEnter(command) {
     var door = (G.maps.cave.doors || []).find(function (d) { return d[4] === "crypt"; });
     var stand = door && G.maps.cave.spawns[door[6]];
     if (!stand) throw new Error("Crypt door unknown");
     if (character.map === "crypt") { game_log("Crypt: already inside", "#51D2E1"); return; }
     var holder = command.holder === character.name;
+    // Die Gruppenliste hinkt bis zu einer Minute nach: die Instanz von vorher (Liste beim Befehl, eigene letzte) zaehlt nicht.
+    var before = parent.party && parent.party[command.holder];
+    var stale = [before && before.map === "crypt" ? before["in"] : null, typeof cryptLastInstance === "string" ? cryptLastInstance : null];
     if (holder && !character.items.some(function (i) { return i && i.name === "cryptkey"; })) throw new Error("No cryptkey in inventory");
     await smart_move({ map: "cave", x: stand[0], y: stand[1] });
     game_log("Crypt: at the door (" + (holder ? "key holder" : "follower of " + command.holder) + ")", "#51D2E1");
@@ -15264,7 +15268,7 @@
       var deadline = Date.now() + 180000, joined = false;
       while (runtimeCurrent() && Date.now() < deadline && !joined) {
         var entry = parent.party && parent.party[command.holder];
-        if (entry && entry.map === "crypt" && entry["in"]) { await cryptRequest("crypt", entry["in"]); joined = true; }
+        if (entry && entry.map === "crypt" && entry["in"] && stale.indexOf(entry["in"]) < 0) { await cryptRequest("crypt", entry["in"]); joined = true; }
         else await sleep(500);
       }
       if (!joined) throw new Error("Crypt holder did not enter in time");
@@ -15272,6 +15276,7 @@
     var wait = Date.now() + 20000;
     while (runtimeCurrent() && Date.now() < wait && character.map !== "crypt") await sleep(250);
     if (character.map !== "crypt") throw new Error("Crypt entry not confirmed");
+    cryptLastInstance = character["in"] ? String(character["in"]) : null;
     game_log("Crypt: entered " + character.in + " at " + Math.round(character.x) + "," + Math.round(character.y), "#51D2E1");
     if (command.scout || (command.mobs && command.mobs.length)) {
       // Das Spiel meldet die Instanz der Gruppe erst nach ca. einer Minute: erst loslaufen, wenn alle drinnen sind.
@@ -15287,7 +15292,7 @@
       missing = members.filter(function (name) {
         if (name === character.name) return false;
         var entry = (parent.party || {})[name];
-        return !(entry && entry.map === "crypt");
+        return !(entry && entry.map === "crypt" && (!entry["in"] || !character["in"] || entry["in"] === character["in"]));
       }).join(",");
       if (!missing) return "";
       var danger = cryptThreat(command);
@@ -15307,16 +15312,20 @@
       var e = entities[id];
       if (!e || e.dead) continue;
       if (e.type === "character" && names.indexOf(e.name) >= 0 && e.rip) return "ally down: " + e.name;
-      if (e.type === "monster" && avoid.indexOf(e.mtype) >= 0 && distance(character, e) < 450) return "boss near: " + e.mtype;
+      // Wandernde Bosse laufen oft nur vorbei: raus erst, wenn einer ganz nah ist oder jemanden von uns im Visier hat.
+      if (e.type === "monster" && avoid.indexOf(e.mtype) >= 0 && (distance(character, e) < 200 || names.indexOf(e.target) >= 0 || e.target === character.name)) return "boss near: " + e.mtype;
     }
     return null;
   }
   // Naechstes lebendes, sichtbares Ziel der gewaehlten Sorten in dieser Instanz.
-  function cryptTarget(mobs) {
+  function cryptTarget(mobs, avoid) {
     var best = null, bestDistance = Infinity, entities = parent.entities || {};
+    var bosses = Object.keys(entities).map(function (id) { return entities[id]; })
+      .filter(function (e) { return e && e.type === "monster" && !e.dead && (avoid || []).indexOf(e.mtype) >= 0; });
     for (var id in entities) {
       var e = entities[id];
       if (!e || e.type !== "monster" || e.dead || !e.visible || !(e.hp > 0) || mobs.indexOf(e.mtype) < 0) continue;
+      if (bosses.some(function (boss) { return distance(boss, e) < 300; })) continue;
       var d = distance(character, e);
       if (d < bestDistance) { best = e; bestDistance = d; }
     }
@@ -15375,7 +15384,7 @@
     while (runtimeCurrent() && Date.now() - started < limit) {
       var why = cryptThreat(command);
       if (why) return cryptLeave(why);
-      var target = cryptTarget(mobs);
+      var target = cryptTarget(mobs, command.avoid);
       if (!target) {
         if (Date.now() - lastSeen > 30000) return cryptLeave("area clear");
         await sleep(500);
