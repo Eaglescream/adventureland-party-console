@@ -52,3 +52,7 @@ test('Steht nach einem Neustart schon jemand in der Crypt, holt der Dienst ihn z
  const w=world();w.state.characters.P.items=[{slot:1,item:{name:'cryptkey',q:2}}];w.state.characters.M.map='crypt';
  await service(w);assert.deepEqual(w.posts.map(([p])=>p),['/party-api/town-party']);
 });
+test('Hunt-Fallback setzt zuerst ein Ausweichmonster (ohne Auswahl: bat), sonst lehnt die Konsole Hunt ab',async()=>{
+ const w=world({bank:{packs:{}}});await service(w,{fallback:'hunt'});
+ assert.deepEqual(w.posts.map(([p,b])=>[p,b.mode||b.monsterId||b.monsterFocus?.[0]]),[['/party-api/farming-mode','auto'],['/party-api/focus','bat'],['/party-api/navigate-to-monster','bat'],['/party-api/farming-mode','hunt']]);
+});

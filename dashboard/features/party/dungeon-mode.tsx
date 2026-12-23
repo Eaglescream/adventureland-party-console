@@ -54,9 +54,9 @@ export function DungeonModePanel({ catalog }: { catalog: MonsterChoice[] }) {
           <option value="hunt">Monster hunt</option>
           <option value="monster">one monster</option>
         </select>
-        {settings.fallback === "monster" && (
-          <select className={field} aria-label="Fallback monster" value={settings.fallbackMonster} onChange={(e) => void patchDungeons({ fallbackMonster: e.target.value })}>
-            <option value="">choose…</option>
+        {(settings.fallback === "monster" || settings.fallback === "hunt") && (
+          <select className={field} aria-label={settings.fallback === "hunt" ? "Hunt backup monster" : "Fallback monster"} value={settings.fallbackMonster} onChange={(e) => void patchDungeons({ fallbackMonster: e.target.value })}>
+            <option value="">{settings.fallback === "hunt" ? "backup: Bat" : "choose…"}</option>
             {[...catalog].sort((a, b) => a.name.localeCompare(b.name)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         )}

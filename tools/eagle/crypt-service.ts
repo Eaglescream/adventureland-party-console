@@ -95,11 +95,13 @@ export function createCryptService(_root: string, data: string, port = 3010) {
     if (want === applied) return;
     await endFallback();
     if (want === "gear") await api("/eagle/gear-plan", { action: "farm", patch: { enabled: true } });
-    if (want === "hunt") await api("/party-api/farming-mode", { mode: "hunt" });
-    if (want === "monster") {
+    if (want === "monster" || want === "hunt") {
+      // Hunt braucht ein Ausweichmonster mit Standort, sonst lehnt die Konsole ab.
+      const monster = settings.fallbackMonster || "bat";
       await api("/party-api/farming-mode", { mode: "auto" });
-      await api("/party-api/focus", { character: leader, monsterFocus: [settings.fallbackMonster] });
-      await api("/party-api/navigate-to-monster", { monsterId: settings.fallbackMonster });
+      await api("/party-api/focus", { character: leader, monsterFocus: [monster] });
+      await api("/party-api/navigate-to-monster", { monsterId: monster });
+      if (want === "hunt") await api("/party-api/farming-mode", { mode: "hunt" });
     }
     applied = want; save();
   }
