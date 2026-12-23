@@ -70,7 +70,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
   let run: CryptRun = { phase: "idle", runsDone: 0, startedAt: 0, message: "Aus", holder: "" };
   try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Number(saved.runsDone) > 0) run.runsDone = Number(saved.runsDone); } catch { /* neu */ }
   // Was der Dienst selbst umgestellt hat und spaeter zuruecknimmt: laufender Fallback und die entfernte "in die Bank"-Regel fuer Keys.
-  let applied: CryptFallback = "none", unmarked = false, askedAt = 0, fetchingSince = 0;
+  let applied: CryptFallback = "none", unmarked = false, askedAt = 0, fetchingSince = 0, quickAborts = 0;
   try { const saved = JSON.parse(readFileSync(file, "utf8")); if (["gear", "hunt", "monster"].includes(saved.applied)) applied = saved.applied; unmarked = saved.unmarked === true; } catch { /* neu */ }
   function save() {
     mkdirSync(data, { recursive: true });
@@ -169,7 +169,8 @@ export function createCryptService(_root: string, data: string, port = 3010) {
           : !keys.total && !keys.bank ? "Keine Keys mehr"
           : !settings.scout && !settings.mobs.length ? "Keine Mobs gewaehlt"
           : unsafe.length ? `Nicht sicher: ${unsafe.map((r) => `${r!.id} (${r!.reason})`).join("; ")}`
-          : !keys.total && fetchFailed ? "Key kam in 15 Minuten nicht an" : "";
+          : !keys.total && fetchFailed ? "Key kam in 15 Minuten nicht an"
+          : quickAborts >= 2 ? "Zwei Laeufe sofort abgebrochen - gestoppt, um keine Keys zu verheizen (Modus aus/an startet neu)" : "";
         const busy = busyReason(state, party.map((f) => f.name));
         if (blocked) {
           // Events und Cave werden nie unterbrochen; der Fallback beginnt danach.
@@ -184,6 +185,11 @@ export function createCryptService(_root: string, data: string, port = 3010) {
         const holder = Object.keys(keys.holders).find((n) => party.some((f) => f.name === n));
         if (!holder) { fetchingSince ||= now; set("idle", "Warte auf den Key aus der Bank"); await fetchKey(state, party, now); return; }
         fetchingSince = 0; askedAt = 0;
+        // Ein gesetztes Farmziel zieht die Gruppe waehrend des Laufs dorthin zurueck: vorher loeschen.
+        if ((state.monsterFocus || []).length || state.partyLocation) {
+          await api("/party-api/focus", { character: String(state.leader || party[0]!.name), monsterFocus: [] });
+          set("idle", "Farmziel geloescht, starte gleich"); return;
+        }
         if (party.some((f) => f.hpNow < f.hp * 0.9)) { set("idle", "Warte auf volle HP"); return; }
         await api("/party-api/dungeon/crypt", { holder, mobs: settings.scout ? [] : settings.mobs, scout: settings.scout, avoid: mobsToAvoid(settings.mobs),
           center: CRYPT_VBAT_CENTER, minHp: settings.minHpPercent / 100, huntSeconds: 900 });
@@ -196,7 +202,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
         return;
       }
       if (run.phase === "inside") {
-        if (!anyInside) { run.runsDone++; save(); set("idle", `Lauf ${run.runsDone} beendet`); return; }
+        if (!anyInside) { quickAborts = now - run.startedAt < 60_000 ? quickAborts + 1 : 0; run.runsDone++; save(); set("idle", `Lauf ${run.runsDone} beendet`); return; }
         if (now - run.startedAt > (settings.scout ? SCOUT_TIMEOUT_MS : RUN_TIMEOUT_MS)) { await api("/party-api/town-party", {}); set("leaving", "Zeitlimit, Rueckzug"); }
         return;
       }
@@ -220,7 +226,7 @@ export function createCryptService(_root: string, data: string, port = 3010) {
           if (body.settings) {
             const next = normalizeCrypt({ ...settings, ...body.settings });
             if (settings.enabled && !next.enabled) set("idle", "Aus");
-            if (!settings.enabled && next.enabled) { run.runsDone = 0; askedAt = 0; fetchingSince = 0; }
+            if (!settings.enabled && next.enabled) { run.runsDone = 0; askedAt = 0; fetchingSince = 0; quickAborts = 0; }
             settings = next;
           }
           save();

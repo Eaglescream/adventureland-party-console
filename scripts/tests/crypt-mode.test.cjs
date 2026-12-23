@@ -56,3 +56,16 @@ test('Hunt-Fallback setzt zuerst ein Ausweichmonster (ohne Auswahl: bat), sonst 
  const w=world({bank:{packs:{}}});await service(w,{fallback:'hunt'});
  assert.deepEqual(w.posts.map(([p,b])=>[p,b.mode||b.monsterId||b.monsterFocus?.[0]]),[['/party-api/farming-mode','auto'],['/party-api/focus','bat'],['/party-api/navigate-to-monster','bat'],['/party-api/farming-mode','hunt']]);
 });
+test('Vor dem Lauf wird das Farmziel geloescht (sonst zieht die Konsole die Gruppe aus der Crypt)',async()=>{
+ const w=world({monsterFocus:['bat'],partyLocation:{map:'cave'}});w.state.characters.P.items=[{slot:1,item:{name:'cryptkey',q:5}}];
+ const s=await service(w);
+ assert.deepEqual(w.posts.map(([p,b])=>[p,b.monsterFocus]),[['/party-api/focus',[]]]);
+ w.state.monsterFocus=[];w.state.partyLocation=null;await s.tick();
+ assert.equal(w.posts.at(-1)[0],'/party-api/dungeon/crypt');
+});
+test('Zwei Sofort-Abbrueche hintereinander stoppen die Serie (keine Keys verheizen)',async()=>{
+ const w=world();w.state.characters.P.items=[{slot:1,item:{name:'cryptkey',q:9}}];
+ const s=await service(w,{maxRuns:10});const map=(m)=>{for(const n of ['P','M','R'])w.state.characters[n].map=m;};
+ for(let i=0;i<4;i++){map('crypt');await s.tick();map('cave');await s.tick();await s.tick();}
+ assert.equal(w.posts.filter(([p])=>p==='/party-api/dungeon/crypt').length,2);
+});
