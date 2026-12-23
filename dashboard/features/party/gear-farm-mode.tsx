@@ -1,6 +1,7 @@
 "use client";
 import type { FarmingPolicy } from "./farming-policy";
 import { gearOff, patchGearFarm, useGearFarm } from "./gear-farm-store";
+import { dungeonsOff } from "./dungeon-mode";
 
 const hoursText = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h.toFixed(1)} h`);
 
@@ -12,7 +13,7 @@ export function GearModeButton({ policy, onSelect }: { policy: FarmingPolicy; on
   return (
     <button type="button" aria-pressed={on}
       title="Gear farm: farms the parts your gear plans are missing and lets the merchant upgrade, buy and hand them over"
-      onClick={() => { if (on) { void patchGearFarm({ enabled: false }); return; } if (policy === "hunt") onSelect("auto"); void patchGearFarm({ enabled: true }); }}
+      onClick={() => { if (on) { void patchGearFarm({ enabled: false }); return; } dungeonsOff(); if (policy === "hunt") onSelect("auto"); void patchGearFarm({ enabled: true }); }}
       className={`rounded border px-2.5 py-1 font-mono text-[10px] uppercase transition-colors border-lime-600 bg-lime-950 text-lime-100 hover:bg-lime-900 ${on ? "ring-2 ring-white/70" : "opacity-80"}`}>
       Gear{on ? (farm.dryRun ? " · practice" : " · live") : ""}
     </button>

@@ -1,6 +1,5 @@
 "use client";
 import { CaveEventRow } from './dungeon-settings';
-import { CryptRow } from './crypt-row';
 import { memo, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { EventLimitsDialog } from "./event-limits-dialog";
@@ -109,7 +108,6 @@ export const EventSelectionControl = memo(function EventSelectionControl({ state
       {policy.inherited && <p className="mb-2 text-amber-200">Using {policy.source}’s events</p>}
       <p className="mb-1 font-mono text-[10px] uppercase text-emerald-300">Dungeons</p>
       <CaveEventRow />
-      <CryptRow />
       <p className="mt-2 text-slate-300">Higher numbers attend first. Drag to reorder.</p>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       <div ref={listRef} className="mt-2 min-h-0 space-y-2 overflow-y-auto"

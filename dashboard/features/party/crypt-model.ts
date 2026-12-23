@@ -4,7 +4,7 @@ export interface CryptMobView {
   assessment?: { rating: CryptRating; reason: string };
 }
 export interface CryptView {
-  settings: { enabled: boolean; mobs: string[]; maxRuns: number; minHpPercent: number; scout: boolean };
+  settings: { enabled: boolean; mobs: string[]; maxRuns: number; minHpPercent: number; scout: boolean; fallback: "none" | "gear" | "hunt" | "monster"; fallbackMonster: string };
   run: { phase: string; runsDone: number; message: string; holder: string };
   keys: { total: number; holders: Record<string, number>; bank: number };
   party: { name: string; ctype: string; hp: number; map: string; online: boolean }[];

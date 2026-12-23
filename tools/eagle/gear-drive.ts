@@ -27,7 +27,7 @@ export function planMove(state: AnyObj, choice: { monsterId: string; mapId?: str
   const fresh = (x: AnyObj | null | undefined) => x && !(x.epoch && now - x.epoch > 20 * 60_000);
   // Die eigene Phoenix-Patrouille ist ein Konvoi, der sich Region fuer Region erneuert; sie haelt den Treiber nicht fest (sonst wechselt er nie mehr weg).
   const patrol = state.activeConvoy?.purpose === "phoenix-patrol";
-  const busy = (fresh(state.activeConvoy) && !patrol) || lead.activeEvent || lead.activeEventId || state.monsterHunt || lead.dungeon?.cave || lead.rip;
+  const busy = (fresh(state.activeConvoy) && !patrol) || lead.activeEvent || lead.activeEventId || state.monsterHunt || lead.dungeon?.cave || lead.map === "crypt" || lead.rip;
   if (!leader) return { kind: "busy", why: "kein Anfuehrer" };
   const members: string[] = lead.gameParty || [];
   if (members.length < 2) return { kind: "tooFew", why: "weniger als 2 Kaempfer in der Gruppe", leader };

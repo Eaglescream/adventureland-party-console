@@ -27,11 +27,7 @@ export function CryptRow() {
   }
   return (
     <div className="flex items-center gap-2 border-b border-slate-600 py-2">
-      <label className="flex items-center gap-2">
-        <input type="checkbox" className="accent-emerald-500" checked={!!settings?.enabled} disabled={!view}
-          onChange={(e) => update({ enabled: e.target.checked })} aria-label="Run The Crypt automatically" />
-        <span>The Crypt — {view ? `Keys: ${view.keys.total}` : "…"}</span>
-      </label>
+      <span>The Crypt — {view ? `Keys: ${view.keys.total} on characters, ${view.keys.bank} in bank` : "…"}</span>
       <span className="truncate text-xs text-slate-300" title={view?.run.message}>{view?.run.message}</span>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger aria-label="The Crypt settings" className={dungeonButton + " ml-auto"}><Settings className="size-4" /></DialogTrigger>
