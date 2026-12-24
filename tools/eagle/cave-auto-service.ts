@@ -10,11 +10,31 @@ type AnyObj = Record<string, any>;
 export const POLL_MS = 2000, MAX_LOG_BYTES = 6_000_000;
 
 export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "waypoint" | "buy" | "none"; body?: AnyObj; note?: string }
-export interface Memory { escort?: { run: string; floor: number; since: number; sentAt?: number; travelEnd?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
+export interface Memory { idleSince?: number; tried?: Record<string, number>; escort?: { run: string; floor: number; since: number; sentAt?: number; travelEnd?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
 export const newMemory = (): Memory => ({ bought: {}, lastWaypoint: 0, intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
 
 const firstCave = (view: AnyObj) => (view.members || []).map((m: AnyObj) => m.observation?.cave).find(Boolean) as AnyObj | undefined;
 const allFresh = (view: AnyObj) => (view.members || []).length > 0 && (view.members || []).every((m: AnyObj) => m.fresh);
+
+const IDLE_MS = 45_000, MIN_REMAINING_MS = 45_000;
+/** Auto-Travel ist aus (z. B. nach den Pflichtraeumen) und die Gruppe steht herum: offene Raeume (Farm/Kampf/Begegnung) selbst anlaufen. */
+function leftoverRoom(view: AnyObj, memory: Memory, now: number): Plan | null {
+  const d: AnyObj = view.state || {}, cave = firstCave(view), members: AnyObj[] = view.members || [];
+  const idle = d.phase === "active" && !!cave && allFresh(view) && !d.progress?.enabled && !d.travel && !cave.paused && !memory.escort
+    && !(cave.choice && !cave.choice.resolved) && members.every((m) => m.observation?.alive) && Number(cave.remainingMs) > MIN_REMAINING_MS;
+  if (!idle) { memory.idleSince = undefined; return null; }
+  memory.idleSince ||= now;
+  if (now - memory.idleSince < IDLE_MS) return null;
+  const points: AnyObj[] = cave!.points || [], from = points.find((p) => p.id === memory.lastTarget);
+  const tried = (memory.tried ||= {});
+  const open = points.filter((p) => p.done === false && !p.exit && !p.down && !p.locked && (tried[p.id] || 0) < 2);
+  const gap = (p: AnyObj) => (from && from.map === p.map ? Math.hypot(p.x - from.x, p.y - from.y) : 0);
+  const next = open.sort((a, b) => gap(a) - gap(b))[0];
+  if (!next) return null;
+  tried[next.id] = (tried[next.id] || 0) + 1;
+  memory.idleSince = now; memory.lastTarget = next.id;
+  return { kind: "waypoint", note: `Offener Raum: ${next.label || next.id}`, body: { action: "waypoint", run: d.run, map: next.map, x: next.x, y: next.y, operationId: `auto:room:${d.run}:${now}` } };
+}
 
 /** Reine Entscheidung fuer einen Takt. Veraendert nur das Gedaechtnis (Absicht, Zaehler), nie den Zustand der Gruppe. */
 export function decide(view: AnyObj, memory: Memory, now: number): Plan {
@@ -23,11 +43,13 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   const members: AnyObj[] = view.members || [];
   const paused = members.some((m) => m.observation?.cave?.paused);
   const enabled = !!d.progress?.enabled;
-  if (d.phase === "active" && d.run && memory.run !== d.run) { memory.run = d.run; memory.intent = true; memory.escort = undefined; memory.bought = {}; } // Beim Betreten gilt Auto-Travel als gewuenscht
+  if (d.phase === "active" && d.run && memory.run !== d.run) { memory.run = d.run; memory.intent = true; memory.escort = undefined; memory.bought = {}; memory.tried = {}; memory.idleSince = undefined; } // Beim Betreten gilt Auto-Travel als gewuenscht
   if (enabled) memory.intent = true;
   else if (memory.lastProgress === true && !paused && d.phase === "active" && !memory.escort && members.every((m) => m.observation?.alive !== false)) memory.intent = false; // Nutzer hat Auto-Travel ausgeschaltet oder manuell gesteuert
   memory.lastProgress = enabled;
   if (d.travel?.target?.id) memory.lastTarget = String(d.travel.target.id); // Raum der Begegnung = zuletzt angefahrenes Ziel
+  const leftover = leftoverRoom(view, memory, now);
+  if (leftover) return leftover;
   if (!memory.intent || !allFresh(view)) return { kind: "none" };
 
   if (d.phase === "held") {
