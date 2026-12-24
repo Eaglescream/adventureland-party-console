@@ -137,7 +137,7 @@ function activeUpgrade(value: unknown): boolean {
 }
 export function processingPending(state: ConflictState, item: Item): boolean {
   const owner = ruleOwner(state, String(state.merchantCharacter));
-  return offeringUpgradePending(state, item) || activeUpgrade(state.autoUpgradeMarks?.[owner]?.[`${item.name}@+${Number(item.level || 0)}`]) ||
+  return offeringNeeded(state, owner, item.name) || offeringUpgradePending(state, item) || activeUpgrade(state.autoUpgradeMarks?.[owner]?.[`${item.name}@+${Number(item.level || 0)}`]) ||
     !!state.autoCompounds?.[owner]?.some(rule => rule.name === item.name && Number(rule.quantity) !== 0 && Number(item.level || 0) < Number(rule.targetTier || 1));
 }
 
@@ -168,6 +168,16 @@ function normalizeUpgrade(value: unknown) {
 
 
 
+/** The offering itself: banking it while an automatic upgrade still needs it makes the merchant fetch and deposit it in a loop. */
+function offeringNeeded(state: ConflictState, owner: string, offering: unknown): boolean {
+  const rules = ((state as { upgradeOfferingRules?: Record<string, unknown>[] }).upgradeOfferingRules || []).filter(rule => rule.offering === offering);
+  return !!rules.length && Object.entries(state.autoUpgradeMarks?.[owner] || {}).some(([key, value]) => {
+    if (!activeUpgrade(value)) return false;
+    const [name, level] = key.split("@+"), start = Number(level) || 0;
+    const tiers = Number(typeof value === "object" ? (value as { tiers?: number }).tiers : value) || 0;
+    return rules.some(rule => rule.name === name && Number(rule.floor) < start + tiers && Number(rule.ceiling) > start);
+  });
+}
 function offeringUpgradePending(state: ConflictState, item: Item): boolean {
   return Object.values(state.upgrades || {}).flatMap(marks => marks || []).some(raw => {
     const mark = requestObject(raw), waiting = requestObject(mark.waitingOffering), original = requestObject(mark.item);

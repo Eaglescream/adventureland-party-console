@@ -95,3 +95,20 @@ for (const family of ['upgrade', 'compound']) test(`automatic merchant collects 
   state.autoItemMarks.M['helmet@+0']='merchant';state.autoNpcSales={'{"name":"helmet","level":0,"p":null,"stat_type":null}':true};
   collect(state,'W',{items});assert.deepEqual(state.merchantMarked.W,[]);
 });
+
+test('offerings stay in the merchant bag while an automatic upgrade needs them, and are banked again afterwards', () => {
+  const state = {merchantCharacter: 'M', merchantRules: {owner: 'M', members: ['M'], conflicts: []}, marked: {}, merchantMarked: {},
+    autoItemMarks: {M: {'offeringp@+0': 'bank', 'offering@+0': 'bank', 'offeringx@+0': 'bank'}},
+    autoUpgradeMarks: {M: {'mittens@+0': {tiers: 6, quantity: -1}}},
+    upgradeOfferingRules: [{id: '1', name: 'mittens', floor: 3, ceiling: 4, offering: 'offeringp', required: true},
+      {id: '2', name: 'mittens', floor: 4, ceiling: 9, offering: 'offering', required: true},
+      {id: '3', name: 'staff', floor: 7, ceiling: 8, offering: 'offeringx', required: true}]};
+  const status = {items: [{slot: 1, item: {name: 'offeringp', q: 11}}, {slot: 2, item: {name: 'offering', q: 11}},
+    {slot: 3, item: {name: 'offeringx', q: 1}}]};
+  collect(state, 'M', status);
+  assert.deepEqual(state.marked.M.map(mark => mark.item.name), ['offeringx'], 'nur das ungebrauchte geht in die Bank');
+  state.autoUpgradeMarks.M['mittens@+0'].quantity = 0;
+  collect(state, 'M', status);
+  assert.deepEqual(state.marked.M.map(mark => mark.item.name).sort(), ['offering', 'offeringp', 'offeringx']);
+});
+
