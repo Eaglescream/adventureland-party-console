@@ -1,17 +1,17 @@
 // Antwortregel fuer die Cave of Many Dreams: die beste verfuegbare Antwort nach Wert. Escort vor Kampf vor Geschenken vor Weitergehen.
-// Gold statt Amber, Kosten nur im Budget. Aussortiert werden nur Antworten, die ausdruecklich schlecht sind (bad_double, finish).
+// Gold statt Amber, Kosten nur im Budget. Aussortiert werden nur Antworten, die ausdruecklich schlecht sind (bad_double, wolves, finish).
 // Das Spiel zeigt pro Begegnung nur zwei von sechs Antworten; gewaehlt wird die bessere davon.
 import { CAVE_OPTION_EFFECTS } from "./cave-options.ts";
 import type { CaveChoice } from "./contracts.ts";
 
 export const EFFECT_SCORE: Record<string, number> = {
-  escort: 100, save: 90, both: 85, hunt_double: 72, hunt: 70, hunt_quick: 70, hunt_helper: 65, gift: 65, wolves: 60, inspect: 60,
+  escort: 100, save: 90, both: 85, hunt_double: 72, hunt: 70, hunt_quick: 70, hunt_helper: 65, gift: 65, inspect: 60,
   guide: 55, hunt_late: 55, cover: 55, neither: 55, tool: 52, lamp: 50, use_tool: 50, testimony: 50, hire: 50,
   left: 45, right: 45, pay: 45, practice: 45, reveal: 45, appraise: 45, time: 40, careful: 40, decoy: 40, plant: 40, moths: 40,
   venture: 35, exchange: 30, lure: 30, watch: 30, leave: 25, recipes: 20, peace: 20, free_die: 20, bad_fight: 20, story: 15,
   dice: 15, dice6: 10, dice_room: 10, die: 10, favor: 10,
 };
-const NEVER = new Set(["bad_double"]);
+const NEVER = new Set(["bad_double", "wolves"]); // wolves: ruft sechs Woelfe Level 100 dazu (26.12.: 28 Tode)
 const NEVER_IDS = new Set(["finish"]); // Rettung: Schuetzling und Wolfsrudel gleichzeitig angreifen
 const LEAVE_LABEL = /leave it|keep going|move on|we don.?t need|we do not need|another day|keep (our|the) gold|thanks|sorry|visit .* later|enough/i;
 export interface Budget { gold: number; amber: number }
