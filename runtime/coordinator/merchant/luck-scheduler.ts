@@ -1,3 +1,4 @@
+import { dungeonOwns } from "../../dungeons/contracts.ts";
 import type { MerchantWork } from "./work.ts";
 import type { LuckStatus } from "./luck.ts";
 
@@ -36,6 +37,8 @@ export function createLuckScheduler(state: State, ports: Ports) {
           !!status &&
           (status.name === state.merchantCharacter || status.ctype !== "merchant") &&
           !status.rip &&
+          // Auftraege fuer Figuren im Dungeon verwirft die Verteilung sofort: nicht erst anlegen, sonst entsteht eine Dauerschleife.
+          !dungeonOwns(state as Parameters<typeof dungeonOwns>[0], status.name) &&
           status.server === merchant.server &&
           !ports.strong(status),
       );

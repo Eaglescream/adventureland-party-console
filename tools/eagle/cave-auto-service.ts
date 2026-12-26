@@ -10,7 +10,7 @@ type AnyObj = Record<string, any>;
 export const POLL_MS = 2000, MAX_LOG_BYTES = 6_000_000;
 
 export interface Plan { kind: "vote" | "revive" | "resume" | "release" | "waypoint" | "buy" | "none"; body?: AnyObj; note?: string }
-export interface Memory { idleSince?: number; tried?: Record<string, number>; escort?: { run: string; floor: number; since: number; sentAt?: number; travelEnd?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
+export interface Memory { heldSince?: number; idleSince?: number; tried?: Record<string, number>; escort?: { run: string; floor: number; since: number; sentAt?: number; travelEnd?: number; room?: string }; lastTarget?: string; bought: Record<string, number>; lastWaypoint: number; intent: boolean; lastProgress: boolean | null; votes: Record<string, { at: number; n: number }>; revived: Record<string, { at: number; n: number }>; lastResume: number; run?: string }
 export const newMemory = (): Memory => ({ bought: {}, lastWaypoint: 0, intent: false, lastProgress: null, votes: {}, revived: {}, lastResume: 0 });
 
 const firstCave = (view: AnyObj) => (view.members || []).map((m: AnyObj) => m.observation?.cave).find(Boolean) as AnyObj | undefined;
@@ -48,14 +48,16 @@ export function decide(view: AnyObj, memory: Memory, now: number): Plan {
   else if (memory.lastProgress === true && !paused && d.phase === "active" && !memory.escort && members.every((m) => m.observation?.alive !== false)) memory.intent = false; // Nutzer hat Auto-Travel ausgeschaltet oder manuell gesteuert
   memory.lastProgress = enabled;
   if (d.travel?.target?.id) memory.lastTarget = String(d.travel.target.id); // Raum der Begegnung = zuletzt angefahrenes Ziel
+  // Beendeter Besuch: ohne Freigabe steuert die Konsole die Gruppe nicht mehr. Das Gedaechtnis geht bei einem Neustart verloren,
+  // deshalb nach 60 s auch ohne Auto-Lauf freigeben.
+  const over = d.phase === "held" && !d.pendingEvent && allFresh(view) && members.every((m) => m.observation?.cave === null);
+  if (!over) memory.heldSince = undefined;
+  else if (memory.intent || now - (memory.heldSince ??= now) >= 60_000)
+    return { kind: "release", body: { action: "release", operationId: `auto:release:${now}` }, note: "Zeit abgelaufen oder Lauf beendet" };
   const leftover = leftoverRoom(view, memory, now);
   if (leftover) return leftover;
   if (!memory.intent || !allFresh(view)) return { kind: "none" };
 
-  if (d.phase === "held") {
-    if (!d.pendingEvent && members.every((m) => m.observation?.cave === null)) return { kind: "release", body: { action: "release", operationId: `auto:release:${now}` }, note: "Zeit abgelaufen oder Lauf beendet" };
-    return { kind: "none" };
-  }
   if (d.phase !== "active") return { kind: "none" };
   const cave = firstCave(view);
   if (!cave) return { kind: "none" };
