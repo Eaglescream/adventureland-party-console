@@ -169,7 +169,7 @@ function normalizeUpgrade(value: unknown) {
 
 
 /** The offering itself: banking it while an automatic upgrade still needs it makes the merchant fetch and deposit it in a loop. */
-function offeringNeeded(state: ConflictState, owner: string, offering: unknown): boolean {
+export function offeringNeeded(state: ConflictState, owner: string, offering: unknown): boolean {
   const rules = ((state as { upgradeOfferingRules?: Record<string, unknown>[] }).upgradeOfferingRules || []).filter(rule => rule.offering === offering);
   return !!rules.length && Object.entries(state.autoUpgradeMarks?.[owner] || {}).some(([key, value]) => {
     if (!activeUpgrade(value)) return false;

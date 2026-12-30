@@ -1,6 +1,6 @@
 import type { InventoryEntry, Item, ItemMark } from '../contracts/item.ts';
 import { requestObject } from '../http/contracts.ts';
-import { itemRuleConflicts, ruleOwner, sharedMember, type ConflictState } from '../inventory/shared-rules.ts';
+import { itemRuleConflicts, offeringNeeded, ruleOwner, sharedMember, type ConflictState } from '../inventory/shared-rules.ts';
 import { markedItem, sameMarkedItem } from '../inventory/item-identity.ts';
 import { availableCraftStock, craftProtection, type CraftReservationState } from './craft-reservations.ts';
 
@@ -59,7 +59,9 @@ function processing(state: PickupState, name: string): ItemMark[] {
     const upgrade = upgrades.some(m => m.slot === slot && sameMarkedItem(m.item, item));
     const compound = rules.some(rule => rule.name === item.name && Number(rule.quantity) !== 0 && Number(item.level || 0) < Number(rule.targetTier || 1));
     const exchange = enabled(state, 'automatic exchange') && !!state.autoExchanges?.[`${item.name}@${Number(item.level) || 0}`];
-    return upgrade || compound || exchange ? [{slot, item, quantity: Number(item.q) || 1, automaticPickup: true}] : [];
+    // Opfergaben, die ein Auto-Upgrade braucht, bekommen keine Bank-Markierung - abholen muss sie der Haendler trotzdem.
+    const offering = offeringNeeded(state, ruleOwner(state, String(state.merchantCharacter)), item.name);
+    return upgrade || compound || exchange || offering ? [{slot, item, quantity: Number(item.q) || 1, automaticPickup: true}] : [];
   });
 }
 function manualSalePickups(state: PickupState, name: string) {
