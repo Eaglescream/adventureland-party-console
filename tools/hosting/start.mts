@@ -100,7 +100,7 @@ const steam = createLocalSteam(root, data, apiPort, async () => steamServer ??=
 const xp = createXpService(root, data, Number(process.env.AL_PORT || 3010));
 const gear = createGearService(root, data, Number(process.env.AL_PORT || 3010));
 const crypt = createCryptService(root, data, Number(process.env.AL_PORT || 3010));
-const bossRadar = createRadarService(Number(process.env.AL_PORT || 3010));
+const bossRadar = createRadarService(data, Number(process.env.AL_PORT || 3010));
 const tracktrix = createTracktrixService(root, data, Number(process.env.AL_PORT || 3010));
 const stuck = createStuckService(root, data, Number(process.env.AL_PORT || 3010));
 const efficiency = createEfficiencyService(root, data, Number(process.env.AL_PORT || 3010));

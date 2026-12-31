@@ -117,7 +117,7 @@ function competitionFactor(lead: any, monsterId: string) {
 // Gear farm hat Vorrang: solange data/gear-farm-hold.json gilt, wird nichts umgeschaltet.
 function gearHold(): string | null {
   // TrackTrix-Modus hat denselben Vorrang (tracktrix-hold.json).
-  for (const file of ["gear-farm-hold.json", "tracktrix-hold.json"]) {
+  for (const file of ["gear-farm-hold.json", "tracktrix-hold.json", "radar-hold.json"]) {
     try {
       const h = JSON.parse(readFileSync(path.join(DATA, file), "utf8"));
       if (Number(h.until) > Date.now()) return String(h.monsterId);
