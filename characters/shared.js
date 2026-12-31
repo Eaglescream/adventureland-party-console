@@ -18039,7 +18039,7 @@
     // Alle Angreifer zusammen duerfen hoechstens 5 % des Lebens je Sekunde kosten.
     var room = Math.floor(character.max_hp * 0.05 / (monster.attack * (monster.frequency || 1))) - mine;
     var count = Math.min(16, room, free.length);
-    if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.5) return false;
+    if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.3) return false;
     lastBurstPull = now;
     var result = "cast";
     try { await use_skill("cburst", free.slice(0, count).map(function (m) { return [m.id, 1]; })); }

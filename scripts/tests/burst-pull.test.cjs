@@ -38,7 +38,7 @@ test("zieht nicht bei Gefahr, wenig Mana, falschem Modus oder zu wenigen freien 
   const four = [goo("a"), goo("b"), goo("c"), goo("d")];
   for (const setup of [
     { monsters: four, mode: "default" },
-    { monsters: four, mp: 2500 },
+    { monsters: four, mp: 1500 },
     { monsters: four, definition: { attack: 360 } },
     { monsters: four, definition: { reflection: 10 } },
     { monsters: [goo("a"), goo("b", { target: "Other" }), goo("c", { far: true }), goo("d", { mtype: "bee" })] },
