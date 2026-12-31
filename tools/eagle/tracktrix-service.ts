@@ -20,6 +20,7 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
   try { const saved = JSON.parse(readFileSync(file, "utf8")); enabled = saved.enabled === true; target = saved.target || null; added = Array.isArray(saved.added) ? saved.added : []; died = Array.isArray(saved.died) ? saved.died : []; } catch { /* neu */ }
   let message = "Aus", plan: Plan = { steps: [], rare: [], risky: [], slow: [], done: 0 }, current: Step | null = null;
   let lastSwitchAt = 0, moving = "", tries = 0, stuckSince = 0;
+  let seenDeath: string | null = null;
   const unreachable = new Map<string, number>();
   const base = `http://127.0.0.1:${port}`;
   function save() {
@@ -56,7 +57,10 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
       const reader = chars.find((c) => c.tracktrix?.active && c.monsterAchievements);
       if (!reader) { message = "Warte auf TrackTrix-Daten (mindestens ein Kaempfer muss die TrackTrix tragen)"; return; }
       const now = Date.now();
-      const death = chars.some((c) => c.rip) || state.activeConvoy?.label === "Returning after party death";
+      // Die Rueckkehr-Meldung steht laenger: jeden Tod nur einmal und nie rueckwirkend zaehlen.
+      const deathConvoy = state.activeConvoy?.label === "Returning after party death" ? String(state.activeConvoy.id) : "";
+      const death = chars.some((c) => c.rip) || (seenDeath !== null && deathConvoy !== "" && deathConvoy !== seenDeath);
+      seenDeath = deathConvoy || seenDeath || "";
       if (death && target) {
         died.push(target.monsterId); const name = current?.name || target.monsterId; target = null; save();
         message = `Jemand ist gestorben: ${name} wird ab jetzt ausgelassen`; return;
