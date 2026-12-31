@@ -18021,6 +18021,29 @@
   function scatterHolds() {
     return typeof farmingMode !== "undefined" && farmingMode === "scatter" && !character.cave && character.hp > character.max_hp * 0.6;
   }
+  var lastBurstPull = 0;
+  // Mage zieht in Scatter schwache Farm-Monster heran: cburst mit je 1 Mana trifft bis zu 16 auf einmal.
+  async function burstPull() {
+    var now = Date.now(), type = partyFarmingMonsterType;
+    if (character.ctype !== "mage" || !scatterHolds() || joinedEvent || !type || now - lastBurstPull < 5000) return false;
+    var monster = G.monsters[type], skill = G.skills.cburst;
+    if (!monster || !skill || !(monster.attack > 0) || monster.cooperative || monster.special || monster.reflection || monster["1hp"] || monster.abilities) return false;
+    if (!can_use("cburst") || is_on_cooldown("cburst")) return false;
+    var mine = 0, free = [];
+    Object.keys(parent.entities || {}).forEach(function (id) {
+      var m = parent.entities[id];
+      if (!m || m.type !== "monster" || m.dead || !m.visible) return;
+      if (m.target === character.name) mine++;
+      else if (!m.target && m.mtype === type && is_in_range(m, "cburst")) free.push(m);
+    });
+    // Alle Angreifer zusammen duerfen hoechstens 5 % des Lebens je Sekunde kosten.
+    var room = Math.floor(character.max_hp * 0.05 / (monster.attack * (monster.frequency || 1))) - mine;
+    var count = Math.min(16, room, free.length);
+    if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.5) return false;
+    lastBurstPull = now;
+    try { await use_skill("cburst", free.slice(0, count).map(function (m) { return [m.id, 1]; })); return true; }
+    catch (_burstRejected) { return false; }
+  }
   async function kiteIfNeeded(target) {
     if (typeof scatterHolds === "function" && scatterHolds()) return false;
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;
@@ -18159,6 +18182,7 @@
   }
 
   root.sharedRoutine = {
+    burstPull: burstPull,
     merchantVisibilityActive: function () { return Date.now() < merchantVisibilityUntil; },
     describeAttackRange: function (target) {
       if (!target || target.mtype !== "crab" || typeof get_width !== "function" || typeof get_height !== "function") return null;

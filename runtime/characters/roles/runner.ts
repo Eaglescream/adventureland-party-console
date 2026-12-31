@@ -236,6 +236,7 @@ export function installRoleRunner(
       if (target) missingSince = 0;
       else if (!missingSince) missingSince = Date.now();
       attacks.wake();
+      if (!dungeon && sharedRoutine.burstPull) Promise.resolve(sharedRoutine.burstPull()).catch(reportError);
       if (!dungeon && sharedRoutine.groupedMovement?.()) return;
       if (!dungeon && (target || Date.now() - missingSince >= 750) && sharedRoutine.recoverFarmApproach && sharedRoutine.recoverFarmApproach(target)) return;
       if (dungeon && sharedRoutine.caveRecoveryMove?.()) return;

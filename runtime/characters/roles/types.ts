@@ -103,6 +103,7 @@ export interface SharedCombat {
   resetCombatMovement(): void;
   formationMove(target: Target): boolean;
   kiteIfNeeded(target: Target): Promise<boolean>;
+  burstPull?(): Promise<boolean>;
   approachCombatTarget(target: Target): Promise<unknown>;
   runAbtestingSabotage(): Promise<unknown>;
   regenerateHpOrMp(): Promise<unknown>;
