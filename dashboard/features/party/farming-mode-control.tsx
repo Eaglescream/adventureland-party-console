@@ -22,6 +22,7 @@ import { PartyState } from "./party-state";
 import { GearModeButton, GearModePanel, gearOff } from "./gear-farm-mode";
 import { useGearFarm } from "./gear-farm-store";
 import { DungeonModeButton, DungeonModePanel, dungeonsOff, useDungeons } from "./dungeon-mode";
+import { BossRadar } from "./boss-radar";
 import { TracktrixModeButton, TracktrixModePanel, tracktrixOff } from "./tracktrix-mode";
 import { MonsterRadiusControl } from './monster-radius-control';
 import {HuntSettingsControl} from "./hunt-settings-control";
@@ -262,6 +263,7 @@ export const FarmingModeControl = memo(function FarmingModeControl({
           {isLeader && !inherited && <GearModePanel />}
           {isLeader && !inherited && <DungeonModePanel catalog={catalog} />}
           {isLeader && !inherited && <TracktrixModePanel />}
+          {isLeader && !inherited && <BossRadar />}
           {!inherited && farmArea?.active && <div className="mt-3 rounded border border-cyan-800 bg-[#07110f] p-2 text-xs text-cyan-100">
             <p>Active farming zone: {farmArea.active.map} ({Math.round(farmArea.active.x)}, {Math.round(farmArea.active.y)})</p>
             {farmArea.message && !/farming resumed/i.test(farmArea.message) && <p className="mt-1 text-amber-100">{farmArea.message}</p>}
