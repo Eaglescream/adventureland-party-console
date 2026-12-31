@@ -38,7 +38,7 @@ export function BossRadar() {
           {rows.map((r, i) => <li key={`${r.realm}-${r.type}-${i}`} className="flex flex-wrap justify-between gap-x-2 border-t border-emerald-900/40 py-0.5">
             <span className={r.need ? "text-amber-100" : ""}>{r.name}{r.need ? ` · ${r.need.more} for +${r.need.amount} ${r.need.stat}` : ""}</span>
             <span className={r.here ? "text-emerald-300" : "text-emerald-100/55"}>
-              {r.here ? "your server" : realmName(r.realm)}{r.pvp ? " ⚠" : ""} · {r.map} {r.x},{r.y}{r.maxHp ? ` · ${Math.round((r.hp / r.maxHp) * 100)}% HP` : ""} · {r.ageSeconds}s ago
+              {r.here ? "your server" : realmName(r.realm)}{r.pvp ? " ⚠" : ""} · {r.map} {r.x},{r.y}{r.hp ? ` · ${Math.round(r.hp / 1000).toLocaleString("en-US")}k HP` : ""} · {r.ageSeconds}s ago
             </span>
           </li>)}
         </ul>}
