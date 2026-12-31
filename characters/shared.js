@@ -18028,7 +18028,7 @@
     if (character.ctype !== "mage" || !scatterHolds() || joinedEvent || !type || now - lastBurstPull < 5000) return false;
     var monster = G.monsters[type], skill = G.skills.cburst;
     if (!monster || !skill || !(monster.attack > 0) || monster.cooperative || monster.special || monster.reflection || monster["1hp"] || monster.abilities) return false;
-    if (!can_use("cburst") || is_on_cooldown("cburst")) return false;
+    if (!can_use("cburst") || is_on_cooldown("cburst")) { if (typeof queueCombatEvent === "function") queueCombatEvent("combat", "cburst blocked: " + can_use("cburst") + "/" + is_on_cooldown("cburst"), null, "cburst-blocked"); return false; }
     var mine = 0, free = [];
     Object.keys(parent.entities || {}).forEach(function (id) {
       var m = parent.entities[id];
@@ -18039,6 +18039,7 @@
     // Alle Angreifer zusammen duerfen hoechstens 5 % des Lebens je Sekunde kosten.
     var room = Math.floor(character.max_hp * 0.05 / (monster.attack * (monster.frequency || 1))) - mine;
     var count = Math.min(16, room, free.length);
+    if (typeof queueCombatEvent === "function" && now - (root.__burstDebugAt || 0) > 15000) { root.__burstDebugAt = now; queueCombatEvent("combat", "cburst check", { free: free.length, mine: mine, room: room, mp: character.mp, max: character.max_mp }, "cburst-check"); }
     if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.3) return false;
     lastBurstPull = now;
     var result = "cast";
