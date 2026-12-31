@@ -14,6 +14,7 @@ import { LocalTLS } from './tls.ts';
 import { createXpService } from '../eagle/xp-service.ts';
 import { createGearService } from '../eagle/gear-service.ts';
 import { createCryptService } from '../eagle/crypt-service.ts';
+import { createTracktrixService } from '../eagle/tracktrix-service.ts';
 import { createStuckService } from '../eagle/stuck-service.ts';
 import { createEfficiencyService } from '../eagle/efficiency-service.ts';
 import { createCaveAuto } from '../eagle/cave-auto-service.ts';
@@ -98,11 +99,12 @@ const steam = createLocalSteam(root, data, apiPort, async () => steamServer ??=
 const xp = createXpService(root, data, Number(process.env.AL_PORT || 3010));
 const gear = createGearService(root, data, Number(process.env.AL_PORT || 3010));
 const crypt = createCryptService(root, data, Number(process.env.AL_PORT || 3010));
+const tracktrix = createTracktrixService(root, data, Number(process.env.AL_PORT || 3010));
 const stuck = createStuckService(root, data, Number(process.env.AL_PORT || 3010));
 const efficiency = createEfficiencyService(root, data, Number(process.env.AL_PORT || 3010));
 const caveAuto = createCaveAuto(root, data, Number(process.env.AL_PORT || 3010));
 const server = gateway({
-  eagle: async (req, res, pathname) => (await xp.handle(req, res, pathname)) || (await crypt.handle(req, res, pathname)) || (await stuck.handle(req, res, pathname)) || (await efficiency.handle(req, res, pathname)) || (await caveAuto.handle(req, res, pathname)) || gear.handle(req, res, pathname),
+  eagle: async (req, res, pathname) => (await xp.handle(req, res, pathname)) || (await crypt.handle(req, res, pathname)) || (await tracktrix.handle(req, res, pathname)) || (await stuck.handle(req, res, pathname)) || (await efficiency.handle(req, res, pathname)) || (await caveAuto.handle(req, res, pathname)) || gear.handle(req, res, pathname),
   builds: managed?.routes,
   code:managed?.code,
   debug: await new DebugInstances(root, path.join(data, 'debug')).load(),
@@ -120,6 +122,7 @@ const server = gateway({
 await listen(server, access);
 xp.boot();
 crypt.boot();
+tracktrix.boot();
 stuck.boot();
 efficiency.boot();
 caveAuto.boot();
@@ -130,6 +133,7 @@ void startGame().catch(error => {
 function shutdown() {
   xp.stop();
   crypt.stop();
+  tracktrix.stop();
   stuck.stop();
   efficiency.stop();
   caveAuto.stop();

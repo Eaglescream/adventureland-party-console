@@ -22,6 +22,7 @@ import { PartyState } from "./party-state";
 import { GearModeButton, GearModePanel, gearOff } from "./gear-farm-mode";
 import { useGearFarm } from "./gear-farm-store";
 import { DungeonModeButton, DungeonModePanel, dungeonsOff, useDungeons } from "./dungeon-mode";
+import { TracktrixModeButton, TracktrixModePanel, tracktrixOff } from "./tracktrix-mode";
 import { MonsterRadiusControl } from './monster-radius-control';
 import {HuntSettingsControl} from "./hunt-settings-control";
 import { HuntSpawnSettings } from './hunt-spawn-settings';
@@ -248,7 +249,7 @@ export const FarmingModeControl = memo(function FarmingModeControl({
                 type="button"
                 title={mode.description}
                 aria-pressed={policy === mode.id}
-                onClick={() => { gearOff(); dungeonsOff(); onSelect(mode.id); }}
+                onClick={() => { gearOff(); dungeonsOff(); tracktrixOff(); onSelect(mode.id); }}
                 className={`rounded border px-2.5 py-1 font-mono text-[10px] uppercase transition-colors ${mode.color} ${policy === mode.id ? "ring-2 ring-white/70" : "opacity-80"}`}
               >
                 {mode.label}
@@ -256,9 +257,11 @@ export const FarmingModeControl = memo(function FarmingModeControl({
             ))}
             {isLeader && !inherited && <GearModeButton policy={policy} onSelect={onSelect} />}
             {isLeader && !inherited && <DungeonModeButton policy={policy} onSelect={onSelect} />}
+            {isLeader && !inherited && <TracktrixModeButton policy={policy} onSelect={onSelect} />}
           </div>
           {isLeader && !inherited && <GearModePanel />}
           {isLeader && !inherited && <DungeonModePanel catalog={catalog} />}
+          {isLeader && !inherited && <TracktrixModePanel />}
           {!inherited && farmArea?.active && <div className="mt-3 rounded border border-cyan-800 bg-[#07110f] p-2 text-xs text-cyan-100">
             <p>Active farming zone: {farmArea.active.map} ({Math.round(farmArea.active.x)}, {Math.round(farmArea.active.y)})</p>
             {farmArea.message && !/farming resumed/i.test(farmArea.message) && <p className="mt-1 text-amber-100">{farmArea.message}</p>}

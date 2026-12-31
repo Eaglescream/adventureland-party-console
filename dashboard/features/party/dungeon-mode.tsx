@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { fetchCrypt, type CryptView } from "./crypt-model";
 import { CryptRow } from "./crypt-row";
 import { gearOff } from "./gear-farm-store";
+import { tracktrixOff } from "./tracktrix-mode";
 import type { FarmingPolicy } from "./farming-policy";
 import type { MonsterChoice } from "./monster-choice";
 
@@ -30,7 +31,7 @@ export function DungeonModeButton({ policy, onSelect }: { policy: FarmingPolicy;
   return (
     <button type="button" aria-pressed={on}
       title="Dungeons: runs The Crypt while keys last, then farms your fallback. Events and Cave of Many Dreams keep priority."
-      onClick={() => { if (on) { void patchDungeons({ enabled: false }); return; } gearOff(); if (policy === "hunt") onSelect("auto"); void patchDungeons({ enabled: true }); }}
+      onClick={() => { if (on) { void patchDungeons({ enabled: false }); return; } gearOff(); tracktrixOff(); if (policy === "hunt") onSelect("auto"); void patchDungeons({ enabled: true }); }}
       className={`rounded border px-2.5 py-1 font-mono text-[10px] uppercase transition-colors border-rose-600 bg-rose-950 text-rose-100 hover:bg-rose-900 ${on ? "ring-2 ring-white/70" : "opacity-80"}`}>
       Dungeons{on ? " · on" : ""}
     </button>
