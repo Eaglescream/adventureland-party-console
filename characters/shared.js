@@ -18041,8 +18041,11 @@
     var count = Math.min(16, room, free.length);
     if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.5) return false;
     lastBurstPull = now;
-    try { await use_skill("cburst", free.slice(0, count).map(function (m) { return [m.id, 1]; })); return true; }
-    catch (_burstRejected) { return false; }
+    var result = "cast";
+    try { await use_skill("cburst", free.slice(0, count).map(function (m) { return [m.id, 1]; })); }
+    catch (error) { result = String(error && (error.reason || error.message) || error); }
+    if (typeof queueCombatEvent === "function") queueCombatEvent("combat", "cburst pull: " + result, { monster: type, count: count, mp: character.mp }, "cburst");
+    return result === "cast";
   }
   async function kiteIfNeeded(target) {
     if (typeof scatterHolds === "function" && scatterHolds()) return false;
