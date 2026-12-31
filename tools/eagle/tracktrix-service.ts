@@ -15,14 +15,16 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
   let target: { monsterId: string; next: number } | null = null;
   // Seltene-Jagd-Schalter, die dieser Modus selbst gesetzt hat.
   let added: string[] = [];
-  try { const saved = JSON.parse(readFileSync(file, "utf8")); enabled = saved.enabled === true; target = saved.target || null; added = Array.isArray(saved.added) ? saved.added : []; } catch { /* neu */ }
+  // Ziele, bei denen jemand gestorben ist: dauerhaft meiden.
+  let died: string[] = [];
+  try { const saved = JSON.parse(readFileSync(file, "utf8")); enabled = saved.enabled === true; target = saved.target || null; added = Array.isArray(saved.added) ? saved.added : []; died = Array.isArray(saved.died) ? saved.died : []; } catch { /* neu */ }
   let message = "Aus", plan: Plan = { steps: [], rare: [], risky: [], slow: [], done: 0 }, current: Step | null = null;
   let lastSwitchAt = 0, moving = "", tries = 0, stuckSince = 0;
   const unreachable = new Map<string, number>();
   const base = `http://127.0.0.1:${port}`;
   function save() {
     mkdirSync(data, { recursive: true });
-    const tmp = file + ".tmp"; writeFileSync(tmp, JSON.stringify({ enabled, target, added }, null, 1)); renameSync(tmp, file);
+    const tmp = file + ".tmp"; writeFileSync(tmp, JSON.stringify({ enabled, target, added, died }, null, 1)); renameSync(tmp, file);
   }
   async function post(pathname: string, body: unknown) {
     const response = await fetch(base + pathname, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify(body) });
@@ -31,7 +33,7 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
   function blocked(now: number): string[] {
     let danger: string[] = [];
     try { if (existsSync(path.join(data, "gear-danger.json"))) danger = dangerousMonsters(JSON.parse(readFileSync(path.join(data, "gear-danger.json"), "utf8"))); } catch { /* optional */ }
-    return [...danger, ...[...unreachable].filter(([, until]) => until > now).map(([id]) => id)];
+    return [...danger, ...died, ...[...unreachable].filter(([, until]) => until > now).map(([id]) => id)];
   }
   async function syncRare(state: AnyObj, rare: Plan["rare"]) {
     const change = rarePatch(rare, state.passiveHunting?.rules || {}, added);
@@ -54,6 +56,11 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
       const reader = chars.find((c) => c.tracktrix?.active && c.monsterAchievements);
       if (!reader) { message = "Warte auf TrackTrix-Daten (mindestens ein Kaempfer muss die TrackTrix tragen)"; return; }
       const now = Date.now();
+      const death = chars.some((c) => c.rip) || state.activeConvoy?.label === "Returning after party death";
+      if (death && target) {
+        died.push(target.monsterId); const name = current?.name || target.monsterId; target = null; save();
+        message = `Jemand ist gestorben: ${name} wird ab jetzt ausgelassen`; return;
+      }
       plan = buildPlan(state.bestiaryCatalog || [], reader.monsterAchievements, partyPower(chars), blocked(now));
       // Nur waehlbare Monster: die Konsole lehnt sonst die ganze Liste ab.
       const known = new Set(((state.monsterChoices || []) as AnyObj[]).map((m) => m.id));
@@ -90,7 +97,7 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
     } catch (error) { message = `Fehler: ${error instanceof Error ? error.message : String(error)}`; }
     finally { busy = false; }
   }
-  const view = () => ({ enabled, message, current, next: plan.steps.filter((s) => s.monsterId !== current?.monsterId).slice(0, 4), open: plan.steps.length, done: plan.done, rare: plan.rare, risky: plan.risky, slow: plan.slow });
+  const view = () => ({ enabled, message, current, next: plan.steps.filter((s) => s.monsterId !== current?.monsterId).slice(0, 4), open: plan.steps.length, done: plan.done, rare: plan.rare, risky: plan.risky, died, slow: plan.slow });
   let timer: ReturnType<typeof setInterval> | undefined;
   return {
     tick,
@@ -103,7 +110,7 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
         if (req.method === "POST") {
           let text = ""; for await (const chunk of req) text += chunk;
           const next = (JSON.parse(text || "{}") as AnyObj).enabled;
-          if (typeof next === "boolean" && next !== enabled) { enabled = next; target = null; lastSwitchAt = 0; save(); void tick(); message = next ? "Startet..." : "Aus"; }
+          if (typeof next === "boolean" && next !== enabled) { enabled = next; target = null; lastSwitchAt = 0; stuckSince = 0; save(); void tick(); message = next ? "Startet..." : "Aus"; }
         }
         res.end(JSON.stringify(view()));
       } catch (error) { res.statusCode = 500; res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
