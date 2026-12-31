@@ -42,6 +42,13 @@ export function createDungeonJournal(
         sameRun &&
         cave?.choice?.id === command.choice &&
         cave?.choice?.votes[name] === command.option;
+      // A vote can no longer change anything once its choice resolved or the
+      // cave moved on, even when the server never recorded our own ballot.
+      const voteOver =
+        command.action === "vote" &&
+        sameRun &&
+        !!cave &&
+        (!cave.choice || cave.choice.id !== command.choice || cave.choice.resolved);
       const bought =
         command.action === "buy" &&
         sameRun &&
@@ -53,7 +60,7 @@ export function createDungeonJournal(
         sameRun &&
         !!cave?.choice &&
         cave.choice.id !== command.choice;
-      if (entered || climbed || exited || voted || bought || revival) save(command, "complete");
+      if (entered || climbed || exited || voted || voteOver || bought || revival) save(command, "complete");
     }
   }
   return {

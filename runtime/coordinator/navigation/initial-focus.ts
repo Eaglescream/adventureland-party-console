@@ -19,6 +19,8 @@ export function initialFarmingSelections(
       selections.monsterPrioritiesByCharacter || settings.monsterPrioritiesByCharacter || {},
     monsterSearchRadiusByCharacter:
       selections.monsterSearchRadiusByCharacter || settings.monsterSearchRadiusByCharacter || {},
+    potionThresholdsByCharacter:
+      selections.potionThresholdsByCharacter || settings.potionThresholdsByCharacter || {},
     farmingPolicy: ["auto", "default", "scatter", "hunt"].includes(settings.farmingPolicy!)
       ? settings.farmingPolicy!
       : "auto",

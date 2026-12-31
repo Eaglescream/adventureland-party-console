@@ -1,6 +1,31 @@
 // Generated from TypeScript; run npm run build:runtime -- --publish. Do not edit.
 "use strict";
 (() => {
+  // runtime/lifecycle/abort-signals.ts
+  function anySignal(signals) {
+    const host = AbortSignal;
+    if (typeof host.any === "function" && signals.every((signal) => signal instanceof AbortSignal))
+      return host.any(signals);
+    if (signals.length === 1) return signals[0];
+    const controller = new AbortController();
+    const listeners = [];
+    const settle = (source) => {
+      for (const [signal, listener] of listeners) signal.removeEventListener("abort", listener);
+      listeners.length = 0;
+      controller.abort(source.reason);
+    };
+    for (const signal of signals) {
+      if (signal.aborted) {
+        settle(signal);
+        break;
+      }
+      const listener = () => settle(signal);
+      listeners.push([signal, listener]);
+      signal.addEventListener("abort", listener, { once: true });
+    }
+    return controller.signal;
+  }
+
   // runtime/roster/character-order.ts
   function orderCharacters(characters, roster, primary, merchant, steam = []) {
     const order = new Map(roster.map((member, index) => [member.name, index]));
@@ -16,6 +41,7 @@
   }
 
   // runtime/steam/switcher.ts
+  var movementKey = "party-steam-ignore-movement-v1";
   var minimizedKey = "party-steam-minimized-v1";
   var buttonStyle = "font:inherit;background:#242424;color:#fff;border:2px solid #888;border-radius:0;padding:3px 6px;cursor:pointer;box-shadow:inset -2px -2px #080808;line-height:20px";
   function createSwitcher(host, action) {
@@ -23,9 +49,121 @@
     panel.id = "party-console-switcher";
     panel.setAttribute("aria-label", "Party Console Steam view");
     host.document.body.append(panel);
+    let ignoreMovement = host.localStorage?.getItem(movementKey) === "1";
+    const nativeCodeFunction = host.call_code_function;
+    const gatedCodeFunction = function(name, ...args) {
+      if (name === "on_map_click" && ignoreMovement) return true;
+      return nativeCodeFunction?.apply(this, [name, ...args]);
+    };
+    if (nativeCodeFunction) host.call_code_function = gatedCodeFunction;
+    function movementButton() {
+      const control = button("", "Ignore movement clicks", () => {
+        ignoreMovement = !ignoreMovement;
+        host.localStorage?.setItem(movementKey, ignoreMovement ? "1" : "0");
+        render();
+      });
+      control.disabled = !nativeCodeFunction;
+      control.setAttribute("aria-pressed", String(ignoreMovement));
+      control.title = ignoreMovement ? "Movement clicks ignored \xB7 click to allow" : "Movement clicks allowed \xB7 click to ignore";
+      control.style.color = ignoreMovement ? "#ffaaaa" : "#70ee70";
+      const svg = host.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("width", "22");
+      svg.setAttribute("height", "22");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "2");
+      svg.setAttribute("aria-hidden", "true");
+      const path = host.document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("d", "M4 3 20 12 12 14 9 21Z" + (ignoreMovement ? " M2 2 22 22" : ""));
+      svg.append(path);
+      control.append(svg);
+      return control;
+    }
     let minimized = host.localStorage?.getItem(minimizedKey) === "1";
-    let minimizedPosition = null;
+    let toggleControl = null;
+    const observed = /* @__PURE__ */ new Set();
+    function layout() {
+      const view = host.document.defaultView;
+      if (!view || !toggleControl) return;
+      const score = host.document.querySelector("#topmid"), native = host.document.querySelector("#toprightcorner .game-controls") || host.document.querySelector("#toprightcorner");
+      for (const element of observed) if (element !== score && element !== native) {
+        resize?.unobserve(element);
+        observed.delete(element);
+      }
+      for (const element of [score, native]) if (element && !observed.has(element)) {
+        observed.add(element);
+        resize?.observe(element);
+      }
+      const scoreBox = score?.getBoundingClientRect(), nativeBox = native?.getBoundingClientRect();
+      const nativeVisible = nativeBox && nativeBox.width > 0 && nativeBox.height > 0;
+      let right = nativeVisible ? nativeBox.left - 8 : view.innerWidth - 8, left = scoreBox && scoreBox.width > 0 && scoreBox.height > 0 ? scoreBox.right + 8 : 8, top = 8;
+      const toggleWidth = toggleControl.offsetWidth, toggleHeight = toggleControl.offsetHeight;
+      if (right - left < toggleWidth + 16) {
+        left = 8;
+        right = view.innerWidth - 8;
+        top = Math.max(nativeBox?.bottom || 0, scoreBox?.bottom || 0) + 8;
+      }
+      panel.style.top = top + "px";
+      panel.style.right = Math.max(8, view.innerWidth - right) + "px";
+      panel.style.maxWidth = Math.max(toggleWidth + 16, right - left) + "px";
+      panel.style.width = minimized ? toggleWidth + 16 + "px" : "";
+      panel.style.minHeight = toggleHeight + 16 + "px";
+      panel.style.maxHeight = Math.max(60, view.innerHeight - top - 8) + "px";
+    }
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(layout);
+    const nativeMount = typeof MutationObserver === "undefined" ? null : new MutationObserver(layout);
+    nativeMount?.observe(host.document.body, { childList: true });
+    host.document.defaultView?.addEventListener("resize", layout);
     let dialog = null, latest = null, busy = false;
+    let audioControls = [];
+    const audioTimer = host.document.defaultView?.setInterval(() => audioControls.forEach((update) => update()), 250);
+    function audioButton(music) {
+      const label = music ? "mute game music" : "mute game sounds";
+      const control = button("", label, () => {
+        const enabled = music ? !!host.sound_music : !!host.sound_sfx;
+        try {
+          if (music) {
+            if (enabled) host.sound_off?.();
+            else host.sound_on?.();
+          } else {
+            if (enabled) host.sfx_off?.();
+            else host.sfx_on?.();
+          }
+        } catch (error) {
+          popup("Audio setting failed", String(error));
+        }
+        audioControls.forEach((update2) => update2());
+      });
+      const svg = host.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("width", "22");
+      svg.setAttribute("height", "22");
+      if (!music) svg.style.cssText = "overflow:visible;transform:translateX(-3px)";
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "2");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      svg.setAttribute("aria-hidden", "true");
+      const icon = host.document.createElementNS(svg.namespaceURI, "path");
+      icon.setAttribute("d", music ? "M9 18V5l12-2v13 M9 8l12-2 M9 18a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3 M21 16a3 3 0 1 1-3-3c1.7 0 3 1.3 3 3" : "M11 5 6 9H2v6h4l5 4Z M15 8a6 6 0 0 1 0 8 M18 5a10 10 0 0 1 0 14 M21 2a14 14 0 0 1 0 20");
+      const slash = host.document.createElementNS(svg.namespaceURI, "path");
+      slash.setAttribute("d", "M2 2 22 22");
+      svg.append(icon, slash);
+      control.append(svg);
+      const update = () => {
+        const muted = music ? !host.sound_music : !host.sound_sfx;
+        control.setAttribute("aria-pressed", String(muted));
+        control.title = `${music ? "Game music" : "Game sounds"}: ${muted ? "muted \xB7 click to unmute" : "on \xB7 click to mute"}`;
+        control.style.color = muted ? "#ffaaaa" : "#70ee70";
+        slash.setAttribute("visibility", muted ? "visible" : "hidden");
+        control.disabled = music ? !(host.sound_on && host.sound_off) : !(host.sfx_on && host.sfx_off);
+      };
+      audioControls.push(update);
+      update();
+      return control;
+    }
     function button(text, title, click) {
       const b = host.document.createElement("button");
       b.textContent = text;
@@ -56,10 +194,13 @@
       p.textContent = description;
       const cancel = button(confirm ? "Cancel" : "OK", confirm ? "Cancel" : "OK", close);
       dialog.append(h, p, cancel);
-      if (confirm) dialog.append(button("Confirm", "Confirm", () => {
-        close();
-        confirm();
-      }));
+      if (confirm)
+        dialog.append(
+          button("Confirm", "Confirm", () => {
+            close();
+            confirm();
+          })
+        );
       dialog.oncancel = close;
       host.document.body.append(dialog);
       dialog.showModal();
@@ -97,41 +238,51 @@
       );
     }
     function render() {
+      audioControls = [];
       panel.replaceChildren();
-      panel.style.cssText = `position:fixed;top:${minimized && minimizedPosition ? minimizedPosition.top - 3 : 8}px;left:${minimized && minimizedPosition ? minimizedPosition.left - 3 + "px" : "50%"};transform:${minimized && minimizedPosition ? "none" : "translateX(-50%)"};max-width:calc(100vw - 16px);z-index:999999;background:#111;color:#fff;border:3px solid #888;padding:${minimized ? "0" : "5px"};box-sizing:border-box;font:24px Pixel,monospace;line-height:24px`;
-      const toggle = button("_", minimized ? "Restore Steam character controls" : "Minimize Steam character controls", () => {
-        if (!minimized) {
-          const bounds = toggle.getBoundingClientRect();
-          minimizedPosition = { left: bounds.left, top: bounds.top };
+      panel.style.cssText = `position:fixed;top:8px;right:8px;max-width:calc(100vw - 16px);z-index:999999;background:#111;color:#fff;border:3px solid #888;padding:5px;box-sizing:border-box;font:24px Pixel,monospace;line-height:24px;overflow:auto`;
+      const toggle = button(
+        "_",
+        minimized ? "Restore Steam character controls" : "Minimize Steam character controls",
+        () => {
+          minimized = !minimized;
+          host.localStorage?.setItem(minimizedKey, minimized ? "1" : "0");
+          render();
         }
-        minimized = !minimized;
-        host.localStorage?.setItem(minimizedKey, minimized ? "1" : "0");
-        render();
-      });
+      );
+      toggleControl = toggle;
+      toggle.style.position = "absolute";
+      toggle.style.top = "5px";
+      toggle.style.right = "5px";
+      panel.append(toggle);
       if (minimized) {
-        panel.append(toggle);
+        layout();
         return;
       }
       const header = host.document.createElement("div");
-      header.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:20px";
+      header.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-right:40px";
       const title = host.document.createElement("span");
       title.textContent = "Characters";
       const controls = host.document.createElement("div");
       controls.style.cssText = "display:flex;gap:4px";
-      const all = button("X", "Run all Steam characters headless", () => popup(
-        "Log out all characters from Steam and run on the headless device?",
-        "Characters move one at a time, with Steam primary last. Wait for completion before closing Steam.",
-        () => {
-          busy = true;
-          render();
-          void action("", "headless-all").catch((error) => popup("Headless handoff failed", String(error))).finally(() => {
-            busy = false;
+      const all = button(
+        "X",
+        "Run all Steam characters headless",
+        () => popup(
+          "Log out all characters from Steam and run on the headless device?",
+          "Characters move one at a time, with Steam primary last. Wait for completion before closing Steam.",
+          () => {
+            busy = true;
             render();
-          });
-        }
-      ));
+            void action("", "headless-all").catch((error) => popup("Headless handoff failed", String(error))).finally(() => {
+              busy = false;
+              render();
+            });
+          }
+        )
+      );
       all.disabled = busy || !latest?.members.some((member) => member.hosting === "steam") || !!latest?.operation && latest.operation.phase !== "complete";
-      controls.append(toggle, all);
+      controls.append(movementButton(), audioButton(false), audioButton(true), all);
       header.append(title, controls);
       panel.append(header);
       const list = host.document.createElement("div");
@@ -144,7 +295,11 @@
         const primary = member.name === latest?.primary && hosting === "steam" && member.online;
         const row = host.document.createElement("div");
         row.style.cssText = "display:flex;align-items:center;gap:4px;border:2px solid #555;padding:3px;background:#171717";
-        const name = button(member.name, primary ? "This character has primary Steam control" : "Give this character primary Steam control", () => request(member.name, "primary"));
+        const name = button(
+          member.name,
+          primary ? "This character has primary Steam control" : "Give this character primary Steam control",
+          () => request(member.name, "primary")
+        );
         name.style.color = !member.online ? "#888" : primary ? "#50ee50" : "#fff";
         name.disabled = pending || primary || !member.online;
         const hostButton = button(
@@ -164,18 +319,30 @@
         list.append(row);
       }
       panel.append(list);
+      layout();
     }
-    return { dispose() {
-      close();
-      panel.remove();
-    }, render(reply) {
-      latest = reply;
-      render();
-    } };
+    return {
+      dispose() {
+        resize?.disconnect();
+        nativeMount?.disconnect();
+        observed.clear();
+        host.document.defaultView?.removeEventListener("resize", layout);
+        if (host.call_code_function === gatedCodeFunction)
+          host.call_code_function = nativeCodeFunction;
+        host.document.defaultView?.clearInterval(audioTimer);
+        audioControls = [];
+        close();
+        panel.remove();
+      },
+      render(reply) {
+        latest = reply;
+        render();
+      }
+    };
   }
 
   // runtime/steam/connection.ts
-  var steamBridgeVersion = 12;
+  var steamBridgeVersion = 15;
   function serverAddress(host = globalThis) {
     return (host.__partyServer || host.parent?.__partyServer || "http://127.0.0.1:924").replace(
       /\/$/,
@@ -354,15 +521,16 @@ globalThis.__partyServer=${JSON.stringify(base)};parent.__partyServer=globalThis
       return owned(name, latest) && !deliberatelyStopped(host.localStorage, name);
     }
     function owned(name, reply) {
-      if (reply.primary !== host.character?.name || !reply.steam?.includes(name)) return false;
+      if (!reply.steam?.includes(name)) return false;
       const op = reply.operation;
-      if (!op || op.phase === "complete") return true;
+      if (!op || op.phase === "complete") return reply.primary === host.character?.name;
       return confirmedArrival(name, reply);
     }
     function confirmedArrival(name, reply) {
       const op = reply.operation;
       if (!op.releasedAt || !op.multi || !["navigate", "failed"].includes(op.phase)) return false;
-      if (op.multi.primary !== reply.primary || !op.multi.desired.includes(name)) return false;
+      if (op.multi.primary !== host.character?.name || !op.multi.desired.includes(name)) return false;
+      if (reply.primary && reply.primary !== op.multi.primary) return false;
       const game = gameFor(name);
       return !!op.destinationRealm && !!game && "SR_" + game.server_region + game.server_identifier === op.destinationRealm;
     }
@@ -524,7 +692,7 @@ globalThis.__partyServer=${JSON.stringify(base)};parent.__partyServer=globalThis
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(1e4)])
+        signal: anySignal([lifecycle.signal, AbortSignal.timeout(1e4)])
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Steam bridge request failed");
@@ -538,7 +706,7 @@ globalThis.__partyServer=${JSON.stringify(base)};parent.__partyServer=globalThis
       if (slot && !bootstrapSaved) {
         const response = await host.fetch("/code.js?name=" + encodeURIComponent(slot), {
           cache: "no-store",
-          signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(6e3)])
+          signal: anySignal([lifecycle.signal, AbortSignal.timeout(6e3)])
         });
         if (!response.ok) throw new Error("Cannot verify managed bootstrap slot");
         const code = (await response.text()).trim();
@@ -610,7 +778,8 @@ globalThis.__partyServer=${JSON.stringify(base)};parent.__partyServer=globalThis
       navigating = id;
       const realm = destinationRealm.replace(/^SR_/, "").match(/^(US|EU|ASIA)(I|II|III|IV|V|PVP)$/);
       if (!realm) throw new Error("Invalid Steam destination realm");
-      host.location.href = "/character/" + encodeURIComponent(target) + "/in/" + realm[1] + "/" + realm[2] + "/";
+      const destination = "/character/" + encodeURIComponent(target) + "/in/" + realm[1] + "/" + realm[2] + "/";
+      if (host.location.pathname !== destination) host.location.href = destination;
     }
     function mayStartCompanion(operation, name) {
       const group = operation.multi;

@@ -1,3 +1,4 @@
+import { syncSharedMembers } from "../inventory/shared-rules.ts";
 import { offeringStock } from '../inventory/offering-stock.ts';
 import { accountGoldSnapshot } from './account-gold.ts';
 import { characterConnections } from '../../roster/connection-status.ts';
@@ -248,6 +249,14 @@ export function createPublicStateRoute(state: Readonly<PublicState>, ports: Publ
     return epoch + ":" + revision;
   }
   return function publicState(request: HttpRequest, response: HttpResponse): unknown {
+    // Mitglieder der gemeinsamen Merchant-Regeln nachziehen: die Liste wird beim ersten Start einmalig gebaut, spaeter
+    // angelegte Charaktere fehlen sonst dauerhaft und der Merchant holt dort keine Items ab (sharedMember false).
+    // Der Zustandsabruf kommt regelmaessig vom Dashboard, damit ist die Liste immer aktuell.
+    try {
+      const known = Object.keys((state as { statuses?: Record<string, unknown> }).statuses || {});
+      const bank = (state as { bankbois?: Record<string, unknown> }).bankbois || {};
+      if (known.length) syncSharedMembers(state as never, known.filter(name => !bank[name]));
+    } catch { /* Liste bleibt unveraendert */ }
     const section = requestText(request.query?.section || "");
     const sections: Record<string, () => unknown> = {
       fast: () => fastPayload(state, ports),

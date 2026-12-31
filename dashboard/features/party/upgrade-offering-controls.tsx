@@ -94,7 +94,7 @@ function OfferingDialog({selection, rules, stock, catalog, close, save}: {
       <DialogHeader><DialogTitle>{manual ? 'Confirm upgrade' : selection.rule ? 'Edit upgrade rule' : 'Add upgrade rule'}</DialogTitle>
         <DialogDescription className="text-slate-300">{manual
           ? `Use ${upgradeOfferings[rule.offering]} to upgrade ${name} from +${level} to +${level+1}?`
-          : 'Use an offering during manual and automatic upgrades within this level range.'}</DialogDescription>
+          : (meta?.compoundable ? 'Use an offering during automatic compounds within this level range.' : 'Use an offering during manual and automatic upgrades within this level range.')}</DialogDescription>
       </DialogHeader>
       <div className="flex items-center gap-3"><OfferingIcon name={selection.item.name} catalog={catalog}/><span>{name}</span></div>
       {manual ? <div className="flex items-center gap-3"><OfferingIcon name={rule.offering} catalog={catalog}/>{upgradeOfferings[rule.offering]}</div>
@@ -124,6 +124,13 @@ export function UpgradeOfferingRules() {
   const [open,setOpen] = useState(false);
   const [clearArmed,setClearArmed] = useState(false);
   const [clearing,setClearing] = useState(false);
+  const [query,setQuery] = useState('');
+  // Alle Teile, fuer die eine Regel sinnvoll ist: upgradebare Ausruestung und compoundbarer Schmuck.
+  const choices = useMemo(() => (controls?.catalog || [])
+    .filter(item => item.upgradeable || item.compoundable || item.meta?.upgradeable || item.meta?.compoundable)
+    .map(item => ({id:item.id, name:item.name || item.id, compound:!!(item.compoundable || item.meta?.compoundable)}))
+    .sort((a,b) => a.name.localeCompare(b.name)), [controls?.catalog]);
+  const picked = choices.find(choice => choice.name.toLowerCase() === query.trim().toLowerCase() || choice.id === query.trim());
   if (!controls) return null;
   async function clearRules() {
     if (!controls || clearing) return;
@@ -136,7 +143,7 @@ export function UpgradeOfferingRules() {
     <button type="button" aria-label="Upgrade rules" aria-expanded={open} onClick={() => {setOpen(!open); setClearArmed(false);}}
       className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-black px-5 text-left text-xs text-sky-300 transition-colors hover:bg-slate-900 hover:text-sky-100">
       <ChevronRight className={`h-4 w-4 transition-transform duration-300 ${open ? 'rotate-90' : ''}`} />
-      <Sparkles className="h-4 w-4" /><span>Upgrade rules</span>
+      <Sparkles className="h-4 w-4" /><span>Upgrade &amp; compound offering rules</span>
       <span className="ml-auto font-mono opacity-70">{controls.rules.length}</span>
     </button>
     <button type="button" disabled={!controls.rules.length || clearing}
@@ -148,7 +155,12 @@ export function UpgradeOfferingRules() {
       <X className="h-4 w-4 shrink-0" />
     </button>
     </div>
-    {open && <div className="space-y-2 border-t border-sky-800 bg-black px-5 py-3">{!controls.rules.length && <p className="text-sm text-slate-400">No upgrade rules.</p>}
+    {open && <div className="space-y-2 border-t border-sky-800 bg-black px-5 py-3"><div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-2 text-xs">
+        <input list="offering-rule-items" aria-label="Item for a new offering rule" placeholder="Add a rule for any upgrade or compound item…" value={query} onChange={e => setQuery(e.target.value)} className={control + ' min-w-64 flex-1 !p-1.5'}/>
+        <datalist id="offering-rule-items">{choices.map(choice => <option key={choice.id} value={choice.name}>{choice.compound ? 'compound' : 'upgrade'}</option>)}</datalist>
+        <Button variant="outline" className={secondary} disabled={!picked} onClick={() => {if (picked) {controls.select({item:{name:picked.id}}); setQuery('');}}}>Add rule</Button>
+      </div>
+      {!controls.rules.length && <p className="text-sm text-slate-400">No offering rules yet.</p>}
       {controls.rules.map(rule => <div key={rule.id} className="flex flex-wrap items-center gap-2 border-b border-white/10 py-1 text-xs text-slate-100 last:border-b-0">
         <OfferingIcon name={rule.name} catalog={controls.catalog}/><span>{controls.catalog.find(item => item.id === rule.name)?.name || rule.name}</span>
         <span>+{rule.floor} → +{rule.ceiling}</span><OfferingIcon name={rule.offering} catalog={controls.catalog}/><span>{upgradeOfferings[rule.offering]}</span>

@@ -349,7 +349,7 @@ test('mage returns around the monster to stay close to priest instead of orbitin
   mage.x+=(p.x-mage.x)/length*Math.min(6,length);mage.y+=(p.y-mage.y)/length*Math.min(6,length);mage.moving=true;
   assert.ok(Math.hypot(mage.x-monster.x,mage.y-monster.y)>24,'does not run through monster');
  }
- assert.ok(Math.hypot(mage.x-priest.x,mage.y-priest.y)<=30,JSON.stringify({x:mage.x,y:mage.y}));
+ assert.ok(Math.hypot(mage.x-priest.x,mage.y-priest.y)<=72,JSON.stringify({x:mage.x,y:mage.y})); // Haltezone des Mages ist 70 (vorher 30): nah genug fuer Heilung/Energize, ohne Dauerlauf
  assert.ok(mage.x<monster.x,'priest-facing side');
 });
 test('mage follows a moving priest and never emits a blocked path',()=>{
@@ -747,4 +747,21 @@ test('numeric intercept body preserves both pinned native combat distance contra
   const own={x:0,y:0,map:'main',width:20,height:20};
   assert.equal(c.distance(own,projected),c.distance(own,{...monster,...point}),version);
  }
+});
+
+test('mage bleibt beim Priest stehen (<= 70), auch wenn ein Nebenmob in der Naehe liegt und niemand ihn angreift (kein Dauer-Umlaufen)',()=>{
+ const {c,warrior:mage,priest,monster,entities,moves,now}=setup();mage.ctype='mage';mage.range=200;mage.x=0;mage.y=55;monster.target=null;
+ entities.B={id:'B',type:'monster',mtype:'goo',visible:true,x:25,y:85,range:20};
+ let held=0;for(let i=0;i<20;i++){now(10000+i*100);c.formationMove(monster);if(c.partyCombatPosition?.mode==='formation-hold')held++;}
+ assert.equal(moves.length,0,'kein Schritt: '+JSON.stringify(moves.slice(0,2)));assert.ok(held>=19);
+});
+test('mage ausserhalb der Haltezone (>70 vom Priest) laeuft weiter zum Priest',()=>{
+ const {c,warrior:mage,monster,moves}=setup();mage.ctype='mage';mage.range=200;mage.x=0;mage.y=140;monster.target=null;
+ c.formationMove(monster);assert.ok(moves.length&&moves.at(-1).y<140);
+});
+
+test('mage in Angriffsreichweite und nah beim Priest loest keine Wand-Umgehung/Regruppierung aus (kein Dauerlauf)',()=>{
+ const {c,warrior:mage,monster,moves,now}=setup();mage.ctype='mage';mage.range=200;mage.x=30;mage.y=50;monster.target=null;
+ const modes=new Set();for(let i=0;i<40;i++){now(10000+i*100);c.formationMove(monster);modes.add(c.partyCombatPosition&&c.partyCombatPosition.mode);}
+ assert.ok(!modes.has('formation-regrouping'),'Modi: '+[...modes].join(','));
 });

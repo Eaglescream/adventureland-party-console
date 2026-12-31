@@ -34,6 +34,8 @@ export interface HuntCycle extends Hunt {
   eventTrips?: import("../events/hunt-trip.ts").HuntEventTrips["huntEventTrips"];
   missionRevision?: number;
   originArrivedAt?: number;
+  /** Rally retries for the current Hunt travel leg. */
+  assemblyRetries?: number;
   loot?: {
     id: string;
     after: number;
@@ -216,6 +218,8 @@ export interface HuntTickState extends HuntFailureState {
       "returnReason" | "returnCompletedAt" | "supersededAt" | "combatHandoffAt">> | null;
   };
   monsterSearchRadiusByCharacter: Record<string, number>;
+  /** Je Charakter: ab welchem HP-/MP-Anteil Traenke getrunken werden (0..1). */
+  potionThresholdsByCharacter?: Record<string, {hp?: number; mp?: number} | undefined>;
   combatLogs?: Record<string, StoredCombatLogEntry[]>;
 }
 export interface HuntTickPorts {

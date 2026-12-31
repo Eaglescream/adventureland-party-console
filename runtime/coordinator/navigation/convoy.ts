@@ -90,6 +90,20 @@ function allowsEarlyCombat(purpose: string | null | undefined, cause?: string): 
   return !cause && ["", "party-travel", "farm-relocation", "manual-monster-override", "empty-spawn-recovery"].includes(purpose || "");
 }
 
+export interface SpeedStatus { speed?: number | null; unrestrictedSpeed?: number | null }
+
+/** Lauftempo fuer die Konvoi-Taktung: die ungedeckelte Geschwindigkeit aus Ausruestung und Werten, sonst die gemeldete.
+ *  `speed` ist das AKTUELLE Tempo und schliesst die Bremse (cruise) eines laufenden oder vorherigen Konvois ein; wer damit rechnet, bremst sich selbst aus. */
+export function convoyPace(statuses: Record<string, SpeedStatus | undefined>, names: string[], fallback?: string) {
+  const run = (name: string): number => {
+    const unrestricted = Number(statuses[name]?.unrestrictedSpeed);
+    return unrestricted > 0 ? unrestricted : Number(statuses[name]?.speed);
+  };
+  const speed = names.reduce((lowest, name) => (run(name) > 0 ? Math.min(lowest, run(name)) : lowest), Infinity);
+  const character = [...names].sort((a, b) => (run(a) || Infinity) - (run(b) || Infinity))[0] || fallback || null;
+  return { slowestSpeed: Number.isFinite(speed) ? speed : 0, paceCharacter: character };
+}
+
 export function createPartyConvoys(state: ConvoyState, ports: ConvoyPorts) {
   function workflowPurpose(purpose: string | null | undefined): boolean {
     return ["shared-walk", "shared-walk-return", "franky-exit", "event-return"].includes(purpose || "");
@@ -143,17 +157,7 @@ export function createPartyConvoys(state: ConvoyState, ports: ConvoyPorts) {
   }
 
   function pace(names: string[]) {
-    const speed = names.reduce((lowest, name) => {
-      const current = Number(state.statuses[name]?.speed);
-      return current > 0 ? Math.min(lowest, current) : lowest;
-    }, Infinity);
-    const character =
-      [...names].sort(
-        (a, b) =>
-          (Number(state.statuses[a]?.speed) || Infinity) -
-          (Number(state.statuses[b]?.speed) || Infinity),
-      )[0] || state.leader;
-    return { slowestSpeed: Number.isFinite(speed) ? speed : 0, paceCharacter: character };
+    return convoyPace(state.statuses as Record<string, SpeedStatus | undefined>, names, state.leader || undefined);
   }
 
   function issue(convoy: PartyConvoy): void {

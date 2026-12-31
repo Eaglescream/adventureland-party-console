@@ -18,21 +18,24 @@ export function createUpgradePreviews(state: State, ports: Ports, now = Date.now
   const results = state.upgradePreviewResults ||= {};
   function request(req: HttpRequest, res: HttpResponse) {
     const body = requestObject(req.body), item = requestObject(body.item), executor = state.merchantCharacter || '';
-    if (!validPreviewItem(body, item))
+    // Compound: drei verschiedene Plaetze mit gleichen Teilen; sonst ein einzelnes Teil wie beim Upgrade.
+    const compoundSlots = body.kind === 'compound' ? previewSlots(body.slots) : null;
+    if (body.kind === 'compound' ? !compoundSlots || typeof item.name !== 'string' : !validPreviewItem(body, item))
       return res.status(400).json({ error: 'Invalid preview item' });
     if (!merchantInventory(body, executor))
       return res.status(400).json({error:'Item must be in merchant inventory'});
-    const key = JSON.stringify([executor,body.slot,item]);
+    const key = JSON.stringify(compoundSlots ? [executor,'compound',compoundSlots,item] : [executor,body.slot,item]);
     const stored = results[key];
     const revision=state.statuses[executor]?.upgradePreviewRevision;
     const cached=currentResult(stored, revision);
     const existing = existingPreview(key);
     if (existing) return res.json(jobResponse(existing, cached, existing===state.merchantCurrent));
     if (body.refresh !== true) return res.json({status:cachedStatus(cached, stored),result:cached?.result});
-    if (!itemUnchanged(executor, body, item))
+    if (!(compoundSlots ? compoundSlots.every(slot => itemUnchanged(executor, {...body, slot}, item)) : itemUnchanged(executor, body, item)))
       return res.status(409).json({error:'Item changed; reopen the menu'});
     const job = ports.stamp({id:'preview-'+randomUUID(),target:executor,reason:'upgrade preview',manual:true,
-      queuedAt:now(),previewKey:key,upgradePreview:{slot:body.slot,item}});
+      queuedAt:now(),previewKey:key,
+      upgradePreview:compoundSlots ? {kind:'compound',slots:compoundSlots,slot:compoundSlots[0],item} : {slot:body.slot,item}});
     state.merchantQueue.push(job);ports.persist();ports.dispatch();
     return res.json(jobResponse(job, cached, running(job)));
   }
@@ -69,6 +72,11 @@ export function createUpgradePreviews(state: State, ports: Ports, now = Date.now
 type RequestBody = ReturnType<typeof requestObject>;
 function jobResponse(job: MerchantWork, cached: StoredUpgradePreview | undefined, running: boolean) {
   return {status:running?'running':'queued',jobId:job.id,result:cached?.result};
+}
+function previewSlots(value: unknown): number[] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const slots = value.map(Number);
+  return slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot <= 41) && new Set(slots).size === 3 ? slots : null;
 }
 function validPreviewItem(body: RequestBody, item: RequestBody): boolean {
   return typeof item.name === 'string' && Number.isInteger(body.slot) && Number(body.slot) >= 0 && Number(body.slot) <= 41;

@@ -25,3 +25,9 @@ test('clearing automations is merchant-only and lets an active compound job fini
  f.send({character:'M',type:'clear-auto-compounds'});assert.equal(f.state.merchantQueue.length,1);assert.equal(f.state.merchantCurrent.reason,'auto compound');
  f.send({character:'M',type:'clear-auto-upgrades'});assert.deepEqual(f.state.upgrades.F,[{}]);assert.deepEqual(f.state.autoUpgradeMarks.F,{});
 });
+test('a compound group can carry a one-off offering, invalid ones are rejected',()=>{
+ const f=fixture();assert.equal(f.send({type:'compound-mark',slot:4,item:f.item,offering:'bogus'}).status,400);
+ assert.deepEqual(f.state.compounds.F||[],[]);
+ f.send({type:'compound-mark',slot:4,item:f.item,offering:'offeringp'});f.send({type:'compound-mark',slot:5,item:f.item});
+ assert.deepEqual(f.state.compounds.F.map(g=>g.offering),['offeringp',undefined]);
+});

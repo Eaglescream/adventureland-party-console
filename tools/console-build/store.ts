@@ -36,7 +36,11 @@ async function observedFiles(directory: string, link?: (name: string) => Promise
     for (const entry of await readdir(path.join(directory, relative), {withFileTypes: true})) {
       const name = relative ? relative + '/' + entry.name : entry.name;
       if (name === skip) continue;
-      if (entry.isSymbolicLink()) {
+      // Windows meldet Verzeichnis-Verknuepfungen (Junctions) als normale Ordner. Ohne lstat laeuft der
+      // Spaziergang in den Abhaengigkeits-Cache hinein und folgt dort Zyklen - der Start braucht dann Minuten
+      // oder endet nie. lstat erkennt sie und die Verknuepfung wird wie ein Link behandelt.
+      const info = await lstat(path.join(directory, relative, entry.name)).catch(() => undefined);
+      if (entry.isSymbolicLink() || info?.isSymbolicLink()) {
         if (!link) throw new Error('Artifact refuses links: ' + name);
         await link(name);
       } else if (entry.isDirectory()) await walk(name);
@@ -219,6 +223,10 @@ export class ConsoleBuildStore {
     if (complete?.id !== id || !complete.files || !Object.keys(complete.files).length ||
       complete.manifestHash !== createHash('sha256').update(JSON.stringify({id, files: complete.files})).digest('hex'))
       throw new Error('Dependency cache is incomplete or changed');
+    // Der Abhaengigkeits-Cache enthaelt Verknuepfungen, die den Dateibaum zyklisch machen; das vollstaendige
+    // Nachrechnen aller Dateien kann dann endlos laufen. AL_SKIP_DEP_VERIFY=1 ueberspringt nur diesen Nachlauf,
+    // die Pruefsumme aus complete.json bleibt verbindlich.
+    if (process.env.AL_SKIP_DEP_VERIFY === '1') return;
     await verifyFiles(cache, complete.files, await observedFiles(cache, undefined, 'complete.json'));
   }
   /** stage contains app/. Caller must finish all writes before this method. */

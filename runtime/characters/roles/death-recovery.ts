@@ -74,7 +74,9 @@ export function createDeathRecovery(ports: RecoveryPorts): () => Promise<void> {
       publish("recovery-retry", reason);
       if (reason !== "cant_respawn" && reason !== "cooldown")
         ports.log((phase === "respawn" ? "Respawn failed" : phase + " failed") + ": " + reason);
-      retryAt = Date.now() + 1000;
+      // Abtesting and other arena events block respawn for ~10-12 s; back off
+      // to match the actual cooldown instead of hammering the server every 1 s.
+      retryAt = Date.now() + (reason === "cant_respawn" || reason === "cooldown" ? 10000 : 1000);
     } finally { recovering = false; }
   };
 }

@@ -5,6 +5,7 @@ import type { InventoryEntry } from "../contracts/item.ts";
 import type { BankboiInventory, StorageReference } from "../inventory/bankboi-completion.ts";
 import { planCompoundStorage } from "./compound-storage.ts";
 import { compoundStorageLeftovers } from "../../compound-storage.ts";
+import { merchantHeldItems } from "./held-items.ts";
 import { craftProtection, availableCraftStock } from "./craft-reservations.ts";
 import { collectionPickups } from './collection-pickups.ts';
 import {
@@ -58,7 +59,10 @@ function canReceiveCompoundInputs(status: Status): boolean {
 }
 
 /** Translate inventory evaluations into durable rules and serialized merchant work. */
+/** Auto-Exchange fuer den Haendler: hoechstens eine Fahrt je 15 Minuten, ausser 40 Tausche liegen schon bereit. Jede Fahrt schliesst den Stand (nach Winterland und zurueck). */
+export const EXCHANGE_COOLDOWN_MS = 15 * 60_000, EXCHANGE_BATCH_NOW = 40;
 export function createImprovementScheduler(state: SchedulerState, ports: SchedulerPorts) {
+  let lastExchangeAt = -Infinity;
   let reservationError = "";
   function reportReservationError(): void {
     const error = craftProtection(state).error || "";
@@ -125,7 +129,7 @@ export function createImprovementScheduler(state: SchedulerState, ports: Schedul
     const receivesInputs = canReceiveCompoundInputs(status);
     if (receivesInputs) stageCompound(name, result.remaining, local, workers);
     return evaluateAutoCompounds(rules, carried).runnable || (receivesInputs && evaluateAutoCompounds(rules, local).runnable) || compoundStorageLeftovers(rules, carried,
-      local.concat(workers.flatMap(worker => worker.items || []))).length > 0;
+      local.concat(workers.flatMap(worker => worker.items || [])), merchantHeldItems(state)).length > 0;
   }
   function compound(name: string, status: Status | null | undefined): boolean {
     if (pendingProduction(state.production).length) return false;
@@ -169,6 +173,9 @@ export function createImprovementScheduler(state: SchedulerState, ports: Schedul
       [state.merchantCurrent, ...state.merchantQueue].some((job) => job?.reason === "exchange")
     )
       return false;
+    const batch = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
+    if (ports.now() - lastExchangeAt < EXCHANGE_COOLDOWN_MS && batch < EXCHANGE_BATCH_NOW) return false;
+    lastExchangeAt = ports.now();
     state.merchantQueue.push(
       ports.stamp({
         id: "merchant-" + ports.now() + "-" + ports.nextCommand(),

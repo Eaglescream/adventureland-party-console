@@ -1,4 +1,4 @@
-import { blocked, cost, unrestrictedCleave } from './eligibility.ts';
+import { blocked, cost, heavyLimit, unlocked, unrestrictedCleave } from './eligibility.ts';
 import { damage, usefulDamage, purifiable } from './damage.ts';
 import { decision, type Combatant, type SkillDecision, type SkillId, type SkillWorld } from './types.ts';
 
@@ -7,7 +7,9 @@ export function attackChoices(w: SkillWorld, primary: Combatant): SkillDecision[
     w.actor.ctype === 'rogue' ? ['fanofknives'] : [];
   return ids.map(id => {
     const cap = w.skills[id]?.max_targets || (id === '5shot' || id === 'fanofknives' ? 5 : id === '3shot' ? 3 : 1);
-    const targets = [primary, ...w.context.monsters.filter(t => t.id !== primary.id)]
+    // Schwere Nebenziele (Boss-Rudel, Plantoid) bekommen keinen verteilten Schaden: der Hauptfeind soll sterben, nicht alle ein bisschen.
+    const limit = heavyLimit(w);
+    const targets = [primary, ...w.context.monsters.filter(t => t.id !== primary.id && t.hp <= limit)]
       .filter(t => !blocked(w, decision(id, [t])))
       .sort((a, b) => Number(b.id === primary.id) - Number(a.id === primary.id) ||
         usefulDamage(w, id, b) - usefulDamage(w, id, a) || a.id.localeCompare(b.id)).slice(0, cap);
@@ -53,7 +55,14 @@ export function damageChoices(w: SkillWorld, target: Combatant): SkillDecision[]
     ranger: ['huntersmark', 'supershot'], rogue: ['mentalburst', 'quickstab', 'quickpunch'],
     paladin: ['purify', 'shield_slam', 'smash'],
   };
-  const choices = (classes[w.actor.ctype] || []).filter(id => independentUseful(w, id, target))
+  // Teure Zusatzangriffe des Rogue (Quick Stab 320 MP, Mental Burst) lohnen sich nicht, wenn der normale Treffer das Ziel schon toetet,
+  // und Quick Stab/Punch verbrauchen das Mana, das Fan of Knives bei mehreren Zielen viel besser nutzt.
+  const rogue = w.actor.ctype === 'rogue' && w.context.mode !== 'event';
+  const plainKills = rogue && damage(w, 'attack', target, true) >= target.hp - w.incoming(target);
+  const fanNear = rogue && unlocked(w, 'fanofknives') &&
+    w.context.monsters.filter(t => !t.dead && !t.rip && t.hp > 0 && w.range(t, 'fanofknives')).length >= 2;
+  const skipRogue = (id: SkillId) => rogue && (plainKills || (fanNear && (id === 'quickstab' || id === 'quickpunch')));
+  const choices = (classes[w.actor.ctype] || []).filter(id => !skipRogue(id)).filter(id => independentUseful(w, id, target))
     .map(id => decision(id, [target])).filter(d => !blocked(w, d));
   const score = (d: SkillDecision) => {
     if (d.skill === 'mentalburst' && damage(w, d.skill, target, true) >= target.hp) return Infinity;

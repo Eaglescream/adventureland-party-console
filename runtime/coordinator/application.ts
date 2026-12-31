@@ -14,7 +14,7 @@ import type { CatalogDefinitions } from './status/catalog-validation.ts';
 import type { WebMiddleware, WebRouter, WebMonitor } from "./infrastructure/web-platform.ts";
 import type { CoordinatorApplicationPlatform } from "./infrastructure/application-platform.ts";
 import { installProductionRoutes } from "./inventory/production.ts";
-import { migrateSharedRules, installSharedRuleRoutes, sharedMember } from "./inventory/shared-rules.ts";
+import { migrateSharedRules, syncSharedMembers, installSharedRuleRoutes, sharedMember } from "./inventory/shared-rules.ts";
 import { loadCoordinatorGeometry } from './navigation/planner-geometry.ts';
 import { initializeStandLocation, standLocationRoute } from './merchant/stand-location.ts';
 import { createRareRouteDistance } from './navigation/rare-route-distance.ts';
@@ -192,6 +192,7 @@ export function startCoordinatorApplication(
       }
     })();
     migrateSharedRules(party, Object.keys(character_manage).filter(name => !party.bankbois[name]));
+    syncSharedMembers(party, Object.keys(character_manage).filter(name => !party.bankbois[name]));
     const farmingScopes = coordinatorPolicies.createFarmingScopes(party);
     const soloServices = new Map<string, ReturnType<typeof createSoloServices>>();
     const aldataPublicationScheduler = coordinatorPolicies.createPublicationScheduler(

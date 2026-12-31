@@ -10,6 +10,7 @@ import type { MerchantWork } from "../merchant/work.ts";
 import { craftProtection, type CraftReservationState } from "../merchant/craft-reservations.ts";
 import { sharedCompoundRules, type BankImprovementState } from "../merchant/banked-improvements.ts";
 import { itemRuleConflicts } from "../inventory/shared-rules.ts";
+import { merchantHeldItems, type HeldState } from "../merchant/held-items.ts";
 import { operationStage } from '../merchant/activity.ts';
 import { collectionPickups, type PickupState } from '../merchant/collection-pickups.ts';
 import { collectsPartyItems } from '../merchant/pickup-jobs.ts';
@@ -187,7 +188,9 @@ function protectionReply(state: ProgressState, commerceAdoptionJob?: string) {
     .filter(rule => Number(rule.quantity) !== 0);
   const compoundBlocked = compoundRules.flatMap(rule => Array.from({length: rule.targetTier || 1}, (_, level) => ({name:rule.name,level})))
     .filter(item => itemRuleConflicts(compoundState,item).length);
-  return {craftProtection: craftProtection(state), compoundRules, compoundBlocked,
+  // Merchant item marks ("hold at merchant", e.g. a gear-plan delivery) keep a withdrawn copy out of the leftover storage.
+  const compoundHeld = merchantHeldItems(state as unknown as HeldState);
+  return {craftProtection: craftProtection(state), compoundRules, compoundBlocked, compoundHeld,
     ...(commerceAdoptionJob ? {commerceAdoptionProtection:craftProtection(state, undefined, commerceAdoptionJob)} : {}),
     upgradeOfferingRules: state.upgradeOfferingRules || [], upgradeOfferingStock: offeringStock(state)};
 }

@@ -81,6 +81,31 @@ export const RestockControls = memo(function RestockControls({
         {field("mp", "min", "MP min")}
         {field("mp", "max", "MP max")}
       </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {(["hp", "mp"] as const).map(kind => (
+          <label key={kind} className="grid gap-1 font-mono text-[10px] uppercase text-emerald-100/45">
+            {kind === "hp" ? "Drink HP below %" : "Drink MP below %"}
+            <Input
+              inputMode="numeric"
+              placeholder={kind === "hp" ? "60" : "25"}
+              value={draft.useBelow?.[kind] === undefined ? "" : Math.round((draft.useBelow[kind] as number) * 100)}
+              onChange={event => {
+                const digits = event.target.value.replace(/[^0-9]/g, "");
+                dirty.current = true;
+                setDraft({
+                  ...draft,
+                  useBelow: {
+                    ...(draft.useBelow || {}),
+                    [kind]: digits === "" ? undefined : Math.min(100, Number(digits)) / 100,
+                  },
+                });
+              }}
+              className="h-8 border-emerald-900 bg-[#07100f] text-xs text-emerald-100"
+            />
+          </label>
+        ))}
+      </div>
+      <p className="mt-1 text-[10px] text-emerald-100/50">Empty means the class default (HP 60 %, MP 25 %).</p>
       <div className="mt-4 grid gap-3 border-t border-emerald-900 pt-4">
         <span className="font-mono text-xs text-emerald-100">Select elixir type</span>
         <MetricsItemPicker label="Select elixir type" items={elixirs} value={elixir.item} onChange={item=>updateElixir({item})}/>

@@ -19,6 +19,11 @@ import { MonsterChoice } from "./monster-choice";
 import { MonsterHuntState } from "./monster-hunt-state";
 import { MonsterHuntStatus } from "./monster-hunt-status";
 import { PartyState } from "./party-state";
+import { GearModeButton, GearModePanel, gearOff } from "./gear-farm-mode";
+import { useGearFarm } from "./gear-farm-store";
+import { DungeonModeButton, DungeonModePanel, dungeonsOff, useDungeons } from "./dungeon-mode";
+import { BossRadar } from "./boss-radar";
+import { TracktrixModeButton, TracktrixModePanel, tracktrixOff } from "./tracktrix-mode";
 import { MonsterRadiusControl } from './monster-radius-control';
 import {HuntSettingsControl} from "./hunt-settings-control";
 import { HuntSpawnSettings } from './hunt-spawn-settings';
@@ -38,8 +43,10 @@ export const FarmingModeControl = memo(function FarmingModeControl({
   passiveRareHunts, passiveHunting,
   onRareChange,
   radius, onRadiusSave, radiusContext, farmArea,
-  settingsOpen, onSettingsOpenChange: setSettingsOpen,
+  settingsOpen, onSettingsOpenChange: setSettingsOpen, isLeader,
 }: {
+  /** Nur beim Anfuehrer: Gear farm ist ein Gruppenmodus und gehoert zu seinem Modus-Block. */
+  isLeader?: boolean;
   settingsOpen: boolean;
   onSettingsOpenChange: (open: boolean) => void;
   farmArea?: PartyState["farmAreaState"];
@@ -64,7 +71,9 @@ export const FarmingModeControl = memo(function FarmingModeControl({
   onSelect: (mode: FarmingPolicy) => void;
 }) {
   const followDescription = useId();
+  const gearOn = !!useGearFarm().farm?.enabled && !!isLeader;
   const inherited = !!followingLeader;
+  const dungeonsOn = !!useDungeons()?.settings.enabled && !!isLeader;
   const [open, setOpen] = useState(false);
   const [confirmBlacklistClear, setConfirmBlacklistClear] = useState(false);
   const [blacklistBusy, setBlacklistBusy] = useState(false),
@@ -128,6 +137,7 @@ export const FarmingModeControl = memo(function FarmingModeControl({
           <span className="rounded border border-cyan-700 bg-cyan-950 px-2 py-1 font-mono text-[10px] uppercase text-cyan-100">
             {followingLeader ? "Copy leader" : policy}
             {!inherited && (policy === "auto" || policy === "hunt") ? ` · ${effectiveMode}` : ""}
+            {gearOn ? " · gear" : ""}{dungeonsOn ? " · dungeons" : ""}
           </span>
         </button>
         <Button
@@ -240,13 +250,20 @@ export const FarmingModeControl = memo(function FarmingModeControl({
                 type="button"
                 title={mode.description}
                 aria-pressed={policy === mode.id}
-                onClick={() => onSelect(mode.id)}
+                onClick={() => { gearOff(); dungeonsOff(); tracktrixOff(); onSelect(mode.id); }}
                 className={`rounded border px-2.5 py-1 font-mono text-[10px] uppercase transition-colors ${mode.color} ${policy === mode.id ? "ring-2 ring-white/70" : "opacity-80"}`}
               >
                 {mode.label}
               </button>
             ))}
+            {isLeader && !inherited && <GearModeButton policy={policy} onSelect={onSelect} />}
+            {isLeader && !inherited && <DungeonModeButton policy={policy} onSelect={onSelect} />}
+            {isLeader && !inherited && <TracktrixModeButton policy={policy} onSelect={onSelect} />}
           </div>
+          {isLeader && !inherited && <GearModePanel />}
+          {isLeader && !inherited && <DungeonModePanel catalog={catalog} />}
+          {isLeader && !inherited && <TracktrixModePanel />}
+          {isLeader && !inherited && <BossRadar />}
           {!inherited && farmArea?.active && <div className="mt-3 rounded border border-cyan-800 bg-[#07110f] p-2 text-xs text-cyan-100">
             <p>Active farming zone: {farmArea.active.map} ({Math.round(farmArea.active.x)}, {Math.round(farmArea.active.y)})</p>
             {farmArea.message && !/farming resumed/i.test(farmArea.message) && <p className="mt-1 text-amber-100">{farmArea.message}</p>}

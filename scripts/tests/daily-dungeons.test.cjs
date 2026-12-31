@@ -312,3 +312,71 @@ test('Cave command identity is an immutable primitive snapshot and retired runti
  assert.equal(runtime.commandIdentity().id,'owned');assert.equal(calls.length,before);
  current=false;assert.equal(runtime.commandIdentity(),undefined);
 });
+test('a vote receipt closes once its choice resolved or moved on, without needing our own vote', () => {
+  const vote = { id: 'vote', action: 'vote', run: 'run-1', choice: 'choice-1', option: 'o1' };
+  const reconciled = observed => {
+    const journal = createDungeonJournal(() => null, () => {});
+    journal.save(vote, 'uncertain', 'vote_closed');
+    journal.reconcile(observed, 'W');
+    return journal.get('vote').status;
+  };
+  const open = cave(); open.choice.resolved = false;
+  assert.equal(reconciled(open), 'uncertain');
+  assert.equal(reconciled(cave()), 'complete');
+  const moved = cave(); moved.choice.id = 'choice-2'; moved.choice.resolved = false;
+  assert.equal(reconciled(moved), 'complete');
+  const cleared = cave(); cleared.choice = null;
+  assert.equal(reconciled(cleared), 'complete');
+  const otherRun = cave(); otherRun.run = 'run-2';
+  assert.equal(reconciled(otherRun), 'uncertain');
+});
+test('a purchase receipt is not closed by a resolved choice alone', () => {
+  const journal = createDungeonJournal(() => null, () => {});
+  journal.save({ id: 'buy', action: 'buy', run: 'run-1', choice: 'choice-1', room: 'shop-1' }, 'uncertain');
+  journal.reconcile(cave(), 'W');
+  assert.equal(journal.get('buy').status, 'uncertain');
+});
+test('a vote the server already closed is a definite failure and never blocks later cave actions', async () => {
+  let saved = null; const calls = [];
+  const raw = cave(); raw.choice.resolved = false; raw.choice.votes = {};
+  raw.choice.options = [{ id: 'o1', label: 'Open', cost: 0, amber: 0 }];
+  const ports = { name: 'W', members: () => ['W'], leader: () => 'W', ready: () => true, now: () => 100000, alive: () => true, current: () => true,
+    cave: () => raw, supported: () => true, info: async () => ({ available: false, resets: 200000, server_time: 100000, home: 'II' }),
+    request: async action => { calls.push(action); throw { reason: 'vote_closed' }; }, keeper: () => undefined, text: String,
+    move: async () => { calls.push('move'); }, stop: async () => {}, read: () => saved, write: value => { saved = structuredClone(value); } };
+  const runtime = installDungeonRuntime(ports);
+  runtime.receive({ owned: true, command: { id: 'v1', action: 'vote', run: 'run-1', choice: 'choice-1', option: 'o1', cost: 0, amber: 0 } });
+  await new Promise(setImmediate);
+  assert.equal(saved.entries.find(e => e.id === 'v1').status, 'failed');
+  runtime.receive({ owned: true, command: { id: 'g1', action: 'gather', run: 'run-1', target: { id: 'assembly', map: 'm', x: 1, y: 1 } } });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['vote', 'move']);
+  assert.equal(saved.entries.find(e => e.id === 'g1').status, 'complete');
+});
+
+test('Enter wird eingereiht, solange Kampf/Beute laufen, und startet von selbst, sobald alle bereit sind', () => {
+  const f = fixture();
+  f.party.statuses.P.dungeon.ready = false;
+  f.action({ action: 'enter' });
+  assert.equal(f.party.dailyDungeons.phase, 'idle');
+  assert.match(f.party.dailyDungeons.queued.message, /wait until combat and loot finish/);
+  f.advance(5000); for (const n of ['W','P','M']) f.party.statuses[n].seenAt = 105000;
+  f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.phase, 'idle');
+  f.party.statuses.P.dungeon.ready = true; f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.phase, 'gathering');
+  assert.equal(f.party.dailyDungeons.queued, undefined);
+});
+test('Eingereihter Start verfaellt nach 15 Minuten; andere Fehler werden nicht eingereiht', () => {
+  const f = fixture();
+  f.party.statuses.P.dungeon.ready = false;
+  f.action({ action: 'enter' });
+  f.advance(16 * 60000);
+  for (const n of ['W','P','M']) f.party.statuses[n].seenAt = Date.now() * 0 + 100000 + 16 * 60000;
+  f.service.reconcile();
+  assert.equal(f.party.dailyDungeons.queued, undefined);
+  assert.match(f.party.dailyDungeons.error, /Queue expired/);
+  const g = fixture(); g.party.leader = null;
+  assert.throws(() => g.action({ action: 'enter' }), /Select a leader/);
+  assert.equal(g.party.dailyDungeons?.queued, undefined);
+});

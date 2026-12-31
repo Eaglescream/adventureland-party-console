@@ -65,7 +65,7 @@ function runtime(bankCount,protectedCount=0){
   request:async()=>({craftProtection:protection}),merchantVisitBank:async()=>{},smart_move:async()=>{},find_npc:()=>'',item_grade:()=>0,
   findInventoryItemByName:()=>99,fingerprint:x=>x&&({...x}),
   bank_retrieve:async(pack,slot)=>{withdrawals.push(slot);character.items[character.items.indexOf(null)]=character.bank[pack][slot];character.bank[pack][slot]=null},
-  compoundConfirmed:async(a,b,c)=>{compounds.push([a,b,c]);character.items[a]={...character.items[a],level:character.items[a].level+1};character.items[b]=null;character.items[c]=null}
+  prepareCompoundOffering:async()=>undefined, compoundConfirmed:async(a,b,c)=>{compounds.push([a,b,c]);character.items[a]={...character.items[a],level:character.items[a].level+1};character.items[b]=null;character.items[c]=null}
  });
  const source=fs.readFileSync('characters/shared.js','utf8');
  vm.runInContext(source.slice(source.indexOf('  async function merchantImprove('),source.indexOf('  function manualImprovementScrollNeeds(')),r);

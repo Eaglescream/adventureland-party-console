@@ -52,10 +52,20 @@ export function createHuntLifecycle(state: HuntLifecycleState, ports: HuntLifecy
   function fallbackDestination(hunt: HuntCycle): ReturnLocation | null | undefined {
     const focus = state.monsterFocus || [];
     const monsters = (hunt.returnLocation as (ReturnLocation & { monsterIds?: string[] }) | null)?.monsterIds;
+    const focusSpot = ports.selectedDestination(state.leader!)?.location;
+    // Ein reiner Wegpunkt (etwa die Stadt) traegt keine Monsterarten und ist damit kein Farmziel:
+    // Ist ein Monster-Fokus gesetzt, faellt die Gruppe auf dessen Spot zurueck statt dort zu warten.
+    if (!monsters?.length && focus.some((id) => id !== "all") && focusSpot) return focusSpot;
     const compatible = !monsters?.length || monsters.some((id) => focus.includes(id));
+    // Ein Rueckkehrort, der nur einen Teil der gewaehlten Monster traegt (etwa Dracul allein), ist kein Ersatz fuer den
+    // gemeinsamen Spot, der alle gewaehlten Monster abdeckt (Dracul und Bat). Dann gilt der gemeinsame Spot.
+    const need = focus.filter((id) => id !== "all");
+    const covers = (spot?: { monsterIds?: string[] } | null) => !!spot?.monsterIds && need.every((id) => spot.monsterIds!.includes(id));
+    // Der gemeinsame Spot steht in farmAreaState.preferredLocation; focusSpot waehlt dagegen nur nach Abstand je Einzelmonster.
+    const shared = (state.farmAreaState as { preferredLocation?: unknown } | undefined)?.preferredLocation as (ReturnLocation & { monsterIds?: string[] }) | undefined;
+    if (monsters?.length && need.length > 1 && !covers(hunt.returnLocation as { monsterIds?: string[] } | null) && covers(shared)) return shared;
     return (
-      (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) ||
-      ports.selectedDestination(state.leader!)?.location
+      (compatible && hunt.returnFocus === JSON.stringify(focus) && hunt.returnLocation) || focusSpot
     );
   }
 

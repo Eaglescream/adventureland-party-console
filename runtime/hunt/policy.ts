@@ -31,18 +31,22 @@ export function shouldReturn(hunt: Hunt, leader: string, statuses: Statuses): bo
   const current = quest(hunt, leader, statuses);
   return !current || current.count === 0;
 }
+// Springen bei Treffern an eine zufaellige Stelle der Karte (G.monsters.*.abilities.warp_on_hit): die Gruppe
+// verliert sie und steht bis zum Ablauf der Hunt herum.
+const WARPING = new Set(['harpy']);
 export function selection(hunt: Hunt, leader: string, statuses: Statuses, blacklist: Record<string, unknown>) {
+  const unfarmable = (id: string) => WARPING.has(id) || !!blacklist[id];
   const names = [...new Set([leader, ...hunt.participants])];
   // Keep a live selected quest stable while its timer is running.
   const active = hunt.selectionLeader === leader && hunt.owner && names.includes(hunt.owner)
     ? statuses[hunt.owner]?.monsterHunt : null;
-  if (active && active.remainingMs > 0 && (!blacklist[active.id] || active.count === 0))
+  if (active && active.remainingMs > 0 && (!unfarmable(active.id) || active.count === 0))
     return { owner: hunt.owner!, action: active.count === 0 ? 'claim' : 'farm', quest: active };
   for (const name of names) {
     const current = statuses[name]?.monsterHunt;
     if (!current || current.remainingMs <= 0) return { owner: name, action: 'pickup', quest: null };
     if (current.count === 0) return { owner: name, action: 'claim', quest: current };
-    if (!blacklist[current.id]) return { owner: name, action: 'farm', quest: current };
+    if (!unfarmable(current.id)) return { owner: name, action: 'farm', quest: current };
   }
   return null;
 }

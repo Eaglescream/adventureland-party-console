@@ -2,7 +2,8 @@ import type { InventoryEntry } from './coordinator/contracts/item.ts';
 import type { CompoundRule } from './coordinator/merchant/automatic-improvements.ts';
 type Entries = readonly (InventoryEntry | null | undefined)[];
 /** Stock must already exclude locked/reserved/conflicting items. Keep complete batches local. */
-export function compoundStorageLeftovers(rules: readonly CompoundRule[], inventory: Entries, stock: Entries): InventoryEntry[] {
+export function compoundStorageLeftovers(rules: readonly CompoundRule[], inventory: Entries, stock: Entries,
+  held: readonly { name: string; level?: number }[] = []): InventoryEntry[] {
   const eligible = (entry: InventoryEntry | null | undefined, rule: CompoundRule) =>
     !!entry?.item && !entry.item.l && entry.item.name === rule.name && Number(entry.item.level || 0) < Number(rule.targetTier || 1);
   const retained = new Set<InventoryEntry>(), pending = new Set<InventoryEntry>();
@@ -14,5 +15,7 @@ export function compoundStorageLeftovers(rules: readonly CompoundRule[], invento
       local.slice(0, complete).forEach(entry => retained.add(entry));
     }
   }
-  return [...pending].filter(entry => !retained.has(entry));
+  // Items a merchant mark holds for delivery (gear plan) are not leftovers, even without a complete group.
+  const isHeld = (entry: InventoryEntry) => held.some(h => h.name === entry.item!.name && Number(h.level || 0) === Number(entry.item!.level || 0));
+  return [...pending].filter(entry => !retained.has(entry) && !isHeld(entry));
 }

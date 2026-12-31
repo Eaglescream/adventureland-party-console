@@ -169,6 +169,17 @@ export function createHeartbeatResponse(state: HeartbeatState, ports: HeartbeatR
   }
 
   function liveEvent(name: string, names: string[]): string | null {
+    const ownStatus = state.statuses[name];
+    // A char physically trapped in the abtesting arena (pulled there by the leader
+    // even if not opted in) must see "abtesting" as the partyEventHint so the
+    // event poll's guard fires and suppresses a spurious /event-ended POST.
+    // activeCombatEvent() still returns null for non-enabled chars, so no join occurs.
+    if (
+      ownStatus?.map === "abtesting" &&
+      Array.isArray(ownStatus.serverLiveEvents) &&
+      ownStatus.serverLiveEvents.some((e) => e.name === "abtesting")
+    )
+      return "abtesting";
     const reporter = names
       .map((member) => state.statuses[member])
       .find(
@@ -248,6 +259,10 @@ export function createHeartbeatResponse(state: HeartbeatState, ports: HeartbeatR
       monsterPriorities: state.monsterPrioritiesByCharacter[name] || {},
       monsterSearchRadius:
         Number(state.monsterSearchRadiusByCharacter[state.leader || name]) || 400,
+      potionThresholds: (state as {restockPolicies?: Record<string, {useBelow?: unknown} | undefined>})
+        .restockPolicies?.[name]?.useBelow ||
+        (state as {potionThresholdsByCharacter?: Record<string, unknown>})
+          .potionThresholdsByCharacter?.[name] || null,
       partyFarmingMode:
         ports.rareOwns() ||
         (state.combatRecovery &&

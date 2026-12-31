@@ -6,8 +6,19 @@ module.exports = function createCombatDisengagement(party, hooks) {
   party.combatResetByCharacter ||= {};
   party.combatDeathSeen ||= {};
   const fresh=s=>!!s && now()-s.seenAt<=3000 && s.seenAt<=now()+500;
+  // Ein Charakter, der offline ist (oder lange nicht mehr berichtet hat), kann weder
+  // respawnen noch sich in der Stadt sammeln noch den Farm-Spot erreichen. Wird er
+  // trotzdem mitgewartet, blockiert er die Bergung dauerhaft: alte Follower bleiben
+  // in der Mitgliederliste, ihre Statusberichte sind aber tagealt (live belegt:
+  // EagleHeal/EagleMage hielten die Gruppe 15+ Minuten in der Stadt).
+  const ABSENT_AFTER_MS=30000;
+  const absent=s=>!s||now()-s.seenAt>ABSENT_AFTER_MS;
+  const present=r=>r.names.filter(n=>!absent(party.statuses[n]));
   const dead=s=>!!s && (s.rip || s.hp<=0);
-  const event=s=>!!(s?.activeEvent || s?.joinedEvent || s?.mapEvent || s?.eventTraveling);
+  // Ein Event-Flag zaehlt nur aus einem lebenden Bericht: offline Charaktere behalten
+  // sonst ihr letztes 'joinedEvent' und blockieren die Bergung fuer immer.
+  const event=s=>!!s && now()-s.seenAt<=ABSENT_AFTER_MS &&
+    !!(s.activeEvent || s.joinedEvent || s.mapEvent || s.eventTraveling);
   const active=()=>!!party.combatRecovery && !['complete','cancelled'].includes(party.combatRecovery.phase);
   const id=t=>JSON.stringify([t.server,t.map,t.in,t.id]);
   function log(reason) {
@@ -81,7 +92,8 @@ module.exports = function createCombatDisengagement(party, hooks) {
     else {hooks.cancelCombatTravel();r.reason='Finishing weakened attackers before escape';log(r.reason);hooks.persist();}
   }
   function safe(r) {
-    return r.names.every(n=> {
+    const names=present(r);
+    return names.length>0 && names.every(n=> {
       const s=party.statuses[n];return fresh(s)&&!dead(s)&&!s.moving&&
         (!s.movement||typeof s.movement.done==='boolean')&&s.max_hp>0&&s.hp/s.max_hp>=0.5&&
         s.map==='main'&&Math.hypot(s.x,s.y)<=65&&!(s.groupedCombat?.threats||[]).length;
@@ -101,7 +113,8 @@ module.exports = function createCombatDisengagement(party, hooks) {
     hooks.persist();
   }
   function returnToFarm(r) {
-    const arrived=r.names.every(n=>{const s=party.statuses[n];return fresh(s)&&!dead(s)&&s.server===(r.server||party.statuses[r.leader]?.server)&&zones.contains(r.location,s,0,400);});
+    const names=present(r);
+    const arrived=names.length>0 && names.every(n=>{const s=party.statuses[n];return fresh(s)&&!dead(s)&&s.server===(r.server||party.statuses[r.leader]?.server)&&zones.contains(r.location,s,0,400);});
     const handoff=party.lastConvoyEngagement;
     if(arrived || r.returnConvoyId && handoff?.convoyId===r.returnConvoyId && zones.contains(r.location,handoff.target,0,400)) {
       r.phase='complete';r.reason='Arrived at saved farm';hooks.persist();return;
@@ -113,7 +126,7 @@ module.exports = function createCombatDisengagement(party, hooks) {
       r.returnRetryAt=now()+(r.returnConvoyId?[5000,15000,30000,60000][Math.min(r.returnRetries||0,3)]:0);
       r.reason='Retrying farm return'+(c?.failure?': '+c.failure:'');hooks.persist();
     }
-    if(now()<r.returnRetryAt || !r.names.every(n=>fresh(party.statuses[n])&&!dead(party.statuses[n])))return;
+    if(now()<r.returnRetryAt || !present(r).every(n=>fresh(party.statuses[n])&&!dead(party.statuses[n])))return;
     if(c)hooks.cancelCombatTravel();
     if(hooks.returnToFarm(r.location,r.names)===false) {r.returnRetryAt=now()+5000;hooks.persist();return;}
     r.returnConvoyId=party.activeConvoy?.id||null;r.returnRetries=(r.returnRetries||0)+1;r.returnRetryAt=0;

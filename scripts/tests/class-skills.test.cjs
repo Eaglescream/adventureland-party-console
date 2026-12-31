@@ -203,3 +203,92 @@ test('composition selects a usable priest deterministically, otherwise permits l
  members[3].status.hp=100;assert.equal(healingAnchor(members,10000,'P2').name,'P2');
  assert.equal(healingAnchor(members,20000),undefined);
 });
+
+test('Rogue spart Mana: kein Quick Stab/Mental Burst, wenn der normale Treffer toetet, kein Quick Stab bei mehreren Zielen fuer Fan of Knives',()=>{
+ const r=fixture('rogue');const weak=r.add('weak',{hp:1});
+ assert.equal(damageChoices(r.w,weak).length,0);
+ const r2=fixture('rogue');const big=r2.add('big',{hp:1e7});
+ const solo=damageChoices(r2.w,big).map(d=>d.skill);
+ r2.add('big2',{hp:1e7});
+ const duo=damageChoices(r2.w,big).map(d=>d.skill);
+ assert.equal(duo.includes('quickstab')||duo.includes('quickpunch'),false);
+ assert.ok(solo.length>=duo.length);
+});
+
+test('Mehrfachangriff auf mehrere Ziele ignoriert das Mana-Budget, solange nach dem Wurf 25 % des Pools bleiben',async()=>{
+ const run=async(mp)=>{
+  const r=fixture('rogue');r.actor.mp=mp;r.actor.max_mp=1000;r.actor.s={invis:{}};const a=r.add('a'),b=r.add('b');
+  r.w.skills.fanofknives.multi=true;
+  const e=createSkillEngine(r.ports);
+  const first=e.attack(a);assert.ok(first);await first;r.cooldowns.clear();
+  const second=e.attack(a);if(second)await second;e.stop();return r.calls.filter(d=>d.skill==='fanofknives').length===2;
+ };
+ assert.equal(await run(900),true);
+ assert.equal(await run(420),false);
+});
+
+test('Pull mit Mehrfachangriff: Heilung des Priest zaehlt mit, Spitzenschaden aber nicht',()=>{
+ const mk=(withPriest)=>{
+  const r=fixture('rogue');r.actor.hp=4000;r.actor.max_hp=4000;r.actor.armor=0;
+  if(withPriest)r.ally('Priest',{ctype:'priest',attack:800,frequency:1,mp:2000,hp:4000,x:5,y:0});
+  const ts=['a','b','c','d','e'].map(id=>r.add(id,{attack:273,frequency:1,hp:100}));
+  r.w.context.mode='scatter';
+  return {r,ts};
+ };
+ const without=mk(false),withHeal=mk(true);
+ const fan=(x)=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(without),'unsafe combined pull');
+ // Seit der 4-s-Regel rettet die Heilung keinen Pull mehr, den der Rogue ungeheilt nicht ueberstuende (5 x 273 Angriff = ca. 1500/s).
+ assert.equal(fan(withHeal),'unsafe combined pull');
+ withHeal.ts.splice(2);
+ assert.equal(fan(withHeal),null, 'zwei Ziele sind mit Priest in Ordnung');
+ withHeal.ts.forEach(t=>t.attack=2000);
+ assert.equal(fan(withHeal),'unsafe combined pull');
+});
+
+test('Pull-Sicherung gilt auch im Gruppenmodus: viele starke neue Ziele ohne Heilung werden geblockt',()=>{
+ const r=fixture('rogue');r.actor.hp=3847;r.actor.max_hp=3847;r.actor.armor=164;r.actor.resistance=83;r.w.context.mode='grouped';
+ const ts=[0,1,2,3,4].map(i=>r.add('p'+i,{x:40+i*10,y:0,hp:6400,max_hp:6400,attack:900,frequency:1,damage_type:'magical',resistance:160}));
+ assert.equal(blocked(r.w,decision('fanofknives',ts.slice(0,1))),null);
+ assert.equal(blocked(r.w,decision('fanofknives',ts)),'unsafe combined pull');
+});
+
+test('Pull-Sicherung: ungeheilt muss der Rogue 4 s ueberstehen (Hawk-Pull), schwache Gegner (Bats) bleiben frei',()=>{
+ const mk=(attack,n)=>{
+  const r=fixture('rogue');r.actor.hp=4470;r.actor.max_hp=4470;r.actor.armor=0;
+  r.ally('Priest',{ctype:'priest',attack:1500,frequency:1,mp:2000,hp:4700,x:5,y:0});
+  const ts=Array.from({length:n},(_,i)=>r.add('h'+i,{attack,frequency:0.8,hp:32000}));
+  r.w.context.mode='scatter';
+  return {r,ts};
+ };
+ const fan=(x)=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(mk(50,5)),null,'5 Bats werden weiter gezogen');
+ assert.equal(fan(mk(480,1)),null,'ein Hawk ist in Ordnung');
+ assert.equal(fan(mk(480,4)),'unsafe combined pull','vier Hawks auf einmal sind zu viel, auch mit Priest');
+});
+
+test('Fan zieht keine Boss-Rudel: acht Plantoids (120.000 HP) werden nicht dazugeholt, der Hauptfeind wird einzeln bekaempft',()=>{
+ const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+ r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+ r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+ const boss=r.add('p0',{hp:120000,max_hp:120000,attack:640,frequency:1.2,target:'Priest'});
+ const adds=[1,2,3,4].map(i=>r.add('p'+i,{hp:120000,max_hp:120000,attack:640,frequency:1.2}));
+ assert.equal(blocked(r.w,decision('fanofknives',[boss,adds[0]])),'unsafe combined pull','ein zweiter Plantoid wuerde den Rogue ueber den ganzen Kampf toeten');
+ assert.equal(bestAttack(r.w,boss,d=>!blocked(r.w,d)),null,'der Hauptfeind wird mit dem Normalangriff bekaempft');
+});
+test('Fan zieht keine Mummy-Gruppe: drei freie Mummys nacheinander toeten den Rogue, einer ist in Ordnung',()=>{
+ const mk=n=>{const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+  r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+  r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+  return {r,ts:Array.from({length:n},(_,i)=>r.add('m'+i,{hp:12000,max_hp:12000,attack:420,frequency:1}))};};
+ const fan=x=>blocked(x.r.w,decision('fanofknives',x.ts));
+ assert.equal(fan(mk(1)),null);assert.equal(fan(mk(3)),'unsafe combined pull');
+});
+test('Fan bleibt gegen leichte Rudel frei: fuenf Bats mit 9.600 HP werden weiter gezogen',()=>{
+ const r=fixture('rogue');r.actor.hp=6432;r.actor.max_hp=6432;r.actor.armor=223;r.actor.attack=1295;r.actor.frequency=1.5;r.w.context.mode='grouped';
+ r.ally('Priest',{ctype:'priest',attack:632,frequency:1.19,mp:5000,hp:7802,max_hp:7802,x:5,y:0});
+ r.ally('Mage',{ctype:'mage',attack:1193,frequency:1.2,mp:5000,hp:6480,max_hp:6480,x:8,y:0});
+ const ts=Array.from({length:5},(_,i)=>r.add('b'+i,{hp:9600,max_hp:9600,attack:50,frequency:1,target:i?undefined:'Priest'}));
+ assert.equal(blocked(r.w,decision('fanofknives',ts)),null);
+ assert.equal(bestAttack(r.w,ts[0],d=>!blocked(r.w,d))?.skill,'fanofknives');
+});

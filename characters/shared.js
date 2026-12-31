@@ -680,6 +680,7 @@
   var pontyUpdatedAt = Number(root.__merchantPontyUpdatedAt) || 0;
   var pontyError = null;
   var pontyRefreshBusy = false;
+  var pontyBackoffUntil = 0;
 
   function serverCooldownUntil(mode) {
     var value = parent.next_skill && parent.next_skill[mode];
@@ -1284,7 +1285,7 @@
   }
 
   async function refreshPontyListings() {
-    if (character.ctype !== "merchant" || pontyRefreshBusy || typeof get_secondhands !== "function") return;
+    if (character.ctype !== "merchant" || pontyRefreshBusy || Date.now() < pontyBackoffUntil || typeof get_secondhands !== "function") return;
     pontyRefreshBusy = true;
     try {
       var response = await get_secondhands(10000);
@@ -1305,6 +1306,8 @@
       root.__merchantPontyUpdatedAt = pontyUpdatedAt;
     } catch (error) {
       pontyError = String(error && (error.reason || error.message || error));
+      // Zu weit weg vom Secondhands-NPC: nicht alle 10 s erneut fragen (jede Antwort schrieb Konsolenfehler ins Log).
+      pontyBackoffUntil = Date.now() + 120000;
     } finally {
       pontyRefreshBusy = false;
     }
@@ -2556,7 +2559,7 @@
     root.localStorage.removeItem(previewSuppliesKey());
   }
   async function borrowUpgradePreviewSupplies(previewRequest) {
-    var names=["scroll"+item_grade(previewRequest.item),"offeringp","offering","offeringx"];
+    var names=[(previewRequest.kind==="compound"?"cscroll":"scroll")+item_grade(previewRequest.item),"offeringp","offering","offeringx"];
     var missing=names.filter(function(name){return !character.items.some(function(item){return item && item.name===name;});});
     if(!missing.length)return;
     await previewTravel("bank");
@@ -2584,18 +2587,21 @@
     try {
       // The job wrapper settles old production journals before entry. Never use
       // the broad maintenance-busy check: it includes this active job itself.
+      var compoundPreview = previewRequest.kind === "compound";
       if (character.rip || character.q && Object.keys(character.q).length ||
-          parent.deferreds && parent.deferreds.upgrade && parent.deferreds.upgrade.length)
+          parent.deferreds && (parent.deferreds.upgrade && parent.deferreds.upgrade.length || parent.deferreds.compound && parent.deferreds.compound.length))
         throw new Error("Upgrade operation still settling; refresh again");
-      if(!sameItem(character.items[previewRequest.slot],previewRequest.item))throw new Error("Item changed; reopen the menu");
+      if(!(compoundPreview ? (previewRequest.slots || []) : [previewRequest.slot]).every(function(slot){return sameItem(character.items[slot],previewRequest.item);}))throw new Error("Item changed; reopen the menu");
       await borrowUpgradePreviewSupplies(previewRequest);
       await previewTravel("newupgrade");
       previewRequest.expiresAt=Date.now()+coordinatorClockOffset+10000;
       upgradePreviewActive=true; upgrading=true;
-      var work=root.previewPartyUpgrade(previewRequest, {
+      var work=(compoundPreview ? root.previewPartyCompound : root.previewPartyUpgrade)(previewRequest, {
         items:function(){return character.items;},grade:item_grade,
         current:function(){return runtimeCurrent() && root.__merchantActiveJob && root.__merchantActiveJob.commandId===command.id;},
-        now:function(){return Date.now()+coordinatorClockOffset;},preview:upgrade,
+        now:function(){return Date.now()+coordinatorClockOffset;},
+        // Beide Abfragen laufen mit only_calculate=true und verbrauchen nichts.
+        preview:compoundPreview ? function(slots,scroll,offering){return compound(slots[0],slots[1],slots[2],scroll,offering,true);} : upgrade,
       }).finally(function(){upgradePreviewActive=false;upgrading=false;
         if(root.__partyUpgradePreviewInFlight===work)root.__partyUpgradePreviewInFlight=null;
       });
@@ -2616,7 +2622,7 @@
     await request("/upgrade-preview/result",{method:"POST",body:{character:character.name,id:command.jobId,
       commandId:command.id,session:upgradePreviewSession,revision:root.localStorage.getItem("party-upgrade-preview-revision:"+character.name)||"0",result:result}});
     await request("/merchant/complete",{method:"POST",body:{jobId:command.jobId,commandId:command.id,success:true,
-      activity:[{level:"info",message:"Upgrade chances refreshed for "+previewRequest.item.name}]}});
+      activity:[{level:"info",message:(previewRequest.kind==="compound"?"Compound":"Upgrade")+" chances refreshed for "+previewRequest.item.name}]}});
   }
   function consoleMaintenanceReport() {
     var pause = root.__partyConsoleMaintenance;
@@ -2941,6 +2947,7 @@
       activeCombatTarget: activeCombatTarget(),
       engagedCombatTarget:engagedCombatTarget(),
       combatTrace: root.__partyCombatTrace || [],
+      combatMoves: typeof combatMoveReport === "function" ? combatMoveReport() : null,
       recovery: root.partyCombatState && root.partyCombatState.recovery || null,
       eventWalkFailure: root.__partyEventWalkFailure || null,
       lastCommandId: lastCommand,
@@ -2957,7 +2964,7 @@
       frequency: Number(character.frequency) || 0,
       range: Number(character.range) || 0,
       speed: character.speed,
-      unrestrictedSpeed: character.ctype === "merchant" ? unrestrictedRunSpeed() : null,
+      unrestrictedSpeed: unrestrictedRunSpeed(),
       armor: Number(character.armor) || 0,
       resistance: Number(character.resistance) || 0,
       str: Number(character.str) || 0,
@@ -2970,6 +2977,7 @@
       xpBonus: ((Number(character.xpm) || 1) - 1) * 100,
       combatStats: {
         heal: Number(character.heal) || 0, output: Number(character.output) || 0,
+        fear: Number(character.fear) || 0, courage: Number(character.courage) || 0, magicCourage: Number(character.mcourage) || 0, avoidance: Number(character.avoidance) || 0,
         mpCost: Number(character.mp_cost) || 0, crit: Number(character.crit) || 0,
         critDamage: Number(character.critdamage) || 0, evasion: Number(character.evasion) || 0,
         miss: Number(character.miss) || 0, lifesteal: Number(character.lifesteal) || 0,
@@ -3285,6 +3293,8 @@
           (root.__partyTravelTransport || (root.__partyTravelTransport={})).barrier={at:Date.now(),durationMs:duration,processingMs:Math.max(0,(t.sentAt||0)-(t.receivedAt||0)),eventLoopMaxMs:t.eventLoopMaxMs,outcome:'success'};
         }
         if (path === '/status') {
+          // Per-Charakter gesetzte Trankschwellen (0..1) aus der Antwort uebernehmen.
+          if (value && value.potionThresholds && typeof value.potionThresholds === 'object') root.__potionThresholds = value.potionThresholds;
           if (options.body) acknowledgeStatusInventory(options.body, value);
           acceptTravelResponse(value, transportStart, !!(options.body && (options.body.combatOnly || options.body.combatWait)));
           // The ordinary status tick can still be awaiting this exit handler.
@@ -3832,7 +3842,7 @@
     try {
       var vendor = find_npc("fancypots");
       if (!vendor) throw new Error("fancypots vendor not found");
-      await smart_move(vendor);
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(vendor);
       currentQuantity = quantity(potionName);
       needed = Math.max(0, targetQuantity - currentQuantity);
       if (needed && character.gold >= potion.g * needed) {
@@ -3873,7 +3883,7 @@
     return null;
   }
 
-  async function upgradeMarked(marks, compoundGroups, purchases, returnLocation) {
+  async function upgradeMarked(marks, compoundGroups, purchases, returnLocation, command) {
     if (upgrading || banking) return;
     while (stocking) await new Promise(function (resolve) { setTimeout(resolve, 250); });
     upgrading = true;
@@ -3956,18 +3966,18 @@
           purchased.push(purchase);
           continue;
         }
-        await smart_move(find_npc(seller));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
         await buy(purchase.name, 1);
         purchased.push(purchase);
       }
       if (goldNeeded) {
-        await smart_move(find_npc("scrolls"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
         for (var scroll in required) {
           var missing = Math.max(0, required[scroll] - inventoryQuantity(scroll));
           if (missing) await buy(scroll, missing);
         }
       }
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       for (var i = 0; i < work.length; i += 1) {
         var itemSlot = findMarkedItem(work[i].mark);
         for (var step = 0; step < work[i].tiers; step += 1) {
@@ -3990,6 +4000,14 @@
       }
       for (var compoundIndex = 0; compoundIndex < compoundWork.length; compoundIndex += 1) {
         var compoundEntry = compoundWork[compoundIndex];
+        var compoundOffering = undefined;
+        // Offering-Regel (gleiche Regeln wie bei Upgrades); fehlt ein erforderliches Offering, bleibt der Compound liegen.
+        var firstMark = compoundEntry.group.items[0], firstSlot = firstMark ? findMarkedItem(firstMark) : -1;
+        if (command && firstSlot >= 0) {
+          try { compoundOffering = await prepareCompoundOffering(command, firstSlot, [], compoundEntry.group.offering); }
+          catch (offeringError) { game_log("Compound offering unavailable: " + (offeringError.reason || offeringError.message || offeringError), "red"); continue; }
+          if (compoundOffering && compoundOffering.waiting) { game_log("Compound skipped: required offering missing", "red"); continue; }
+        }
         var usedSlots = {};
         var itemSlots = compoundEntry.group.items.map(function (mark) {
           var slot = Number.isInteger(mark.slot) && !usedSlots[mark.slot] && sameItem(character.items[mark.slot], mark.item)
@@ -4001,11 +4019,13 @@
         });
         var compoundScrollSlot = findInventoryItemByName(compoundEntry.scroll);
         if (itemSlots.some(function (slot) { return slot < 0; }) || compoundScrollSlot < 0) continue;
+        var compoundOfferingSlot = compoundOffering && compoundOffering.offering ? findInventoryItemByName(compoundOffering.offering) : null;
+        if (compoundOffering && compoundOffering.offering && compoundOfferingSlot < 0) { game_log("Compound skipped: offering not carried", "red"); continue; }
         try {
-          var compoundPreview = await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, null, true);
+          var compoundPreview = await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, compoundOfferingSlot, true);
           game_log(G.items[character.items[itemSlots[0]].name].name + " compound chance: " +
-            (compoundPreview.chance * 100).toFixed(2) + "%", "#51D2E1");
-          await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot);
+            (compoundPreview.chance * 100).toFixed(2) + "%" + (compoundOfferingSlot !== null ? " with " + compoundOffering.offering : ""), "#51D2E1");
+          await compound(itemSlots[0], itemSlots[1], itemSlots[2], compoundScrollSlot, compoundOfferingSlot);
           compounded.push(compoundEntry.group.id);
         } catch (compoundError) {
           game_log("Compound failed: " + (compoundError.reason || compoundError.message || compoundError), "red");
@@ -4324,7 +4344,19 @@
         saveBankSortBuffers(bankSortBufferJournal());
         return;
       }
-      if (Date.now() >= deadline) throw new Error("Bank sort swap not confirmed; recovery pending");
+      if (Date.now() >= deadline) {
+        // The item we wanted to pull is still in its bank slot: the swap never happened.
+        // Keeping the journal would block every later merchant job forever.
+        var held = character.items[entry.slot];
+        // Nothing of ours sits in the buffer slot any more (it was stored elsewhere and the slot reused),
+        // or the item never left the bank: there is nothing left to protect, so drop the stale journal.
+        if (bank === expected.inventory || !held || entry.identities.indexOf(bankStackIdentity(held)) < 0) {
+          delete entry.pending;
+          saveBankSortBuffers(bankSortBufferJournal());
+          return;
+        }
+        throw new Error("Bank sort swap not confirmed; recovery pending");
+      }
       await sleep(100);
     }
   }
@@ -4689,7 +4721,7 @@
       if (!command.unload) return;
       for (var slot = 0; slot < character.items.length; slot += 1) {
         var item = character.items[slot];
-        if (!item || (command.protectedItems || []).concat((command.retrievals || []).map(function (r) { return r.item; })).some(function (wanted) { return bankStackIdentity(wanted) === bankStackIdentity(item); })) continue;
+        if (!item || (typeof isPersonalTracker === "function" && isPersonalTracker(item)) || (command.protectedItems || []).concat((command.retrievals || []).map(function (r) { return r.item; })).some(function (wanted) { return bankStackIdentity(wanted) === bankStackIdentity(item); })) continue;
         await bankStackService().fill(slot);
         if (!character.items[slot]) {
           relocated.push({ sourceSlot: slot, item: fingerprint(item) });
@@ -5079,9 +5111,9 @@
     if (failure) throw failure;
     return result;
   }
-  async function compoundConfirmed(first, second, third, scrollSlot, automatic) {
+  async function compoundConfirmed(first, second, third, scrollSlot, automatic, offeringAttempt) {
     await consoleAtomicBoundary();root.__partyConsoleAtomic=(root.__partyConsoleAtomic||0)+1;
-    try{return await trackedProduction("compound",[first,second,third],automatic,function(){return observedCompoundConfirmed(first,second,third,scrollSlot);});}
+    try{return await trackedProduction("compound",[first,second,third],automatic,function(){return observedCompoundConfirmed(first,second,third,scrollSlot,offeringAttempt);},offeringAttempt);}
     finally{root.__partyConsoleAtomic--;}
   }
   async function upgradeConfirmed(itemSlot, scrollSlot, expectedName, expectedLevel, automatic, offeringAttempt) {
@@ -5093,14 +5125,21 @@
     return await trackedProduction("upgrade",[itemSlot],automatic,function(){return observedUpgradeConfirmed(itemSlot,scrollSlot,expectedName,expectedLevel,offeringAttempt);},offeringAttempt);
     }finally{root.__partyConsoleAtomic--;}
   }
-  async function observedCompoundConfirmed(first, second, third, scrollSlot) {
+  async function observedCompoundConfirmed(first, second, third, scrollSlot, offeringAttempt) {
     await verifyMerchantItemMarks();
-    var before = [first, second, third, scrollSlot].map(function (slot) {
+    // Der Offering-Platz wird erst jetzt gesucht: Zwischenschritte (Weg zum Schrein, Pruefungen) koennen Plaetze verschieben.
+    var offeringSlot;
+    if (offeringAttempt && offeringAttempt.offering) {
+      offeringSlot = findInventoryItemByName(offeringAttempt.offering);
+      if (offeringSlot < 0) throw Error("Required compound offering missing");
+    }
+    var watched = offeringSlot === undefined ? [first, second, third, scrollSlot] : [first, second, third, scrollSlot, offeringSlot];
+    var before = watched.map(function (slot) {
       return JSON.stringify(fingerprint(character.items[slot]));
     });
     var result, failure = null;
     await merchantMassBuff("massproduction");
-    Promise.resolve(compound(first, second, third, scrollSlot)).then(function (value) {
+    Promise.resolve(compound(first, second, third, scrollSlot, offeringSlot)).then(function (value) {
       result = value;
     }).catch(function (error) {
       failure = error;
@@ -5108,7 +5147,7 @@
     var deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       if (failure) throw failure;
-      var changed = [first, second, third, scrollSlot].every(function (slot, index) {
+      var changed = watched.every(function (slot, index) {
         return JSON.stringify(fingerprint(character.items[slot])) !== before[index];
       });
       var placeholders = [first, second, third].some(function (slot) {
@@ -5682,11 +5721,11 @@
   }
 
   function cleanoutProtected(item) {
-    return item.l || item.b || ["tracker", "supercomputer", "hpot0", "mpot0", "hpot1", "mpot1"].indexOf(item.name) >= 0;
+    return item.l || item.b || ["tracker", "supercomputer", "computer", "hpot0", "mpot0", "hpot1", "mpot1"].indexOf(item.name) >= 0;
   }
 
   function isPersonalTracker(item) {
-    return !!item && ["tracker", "supercomputer"].indexOf(item.name) >= 0;
+    return !!item && ["tracker", "supercomputer", "computer"].indexOf(item.name) >= 0;
   }
 
   async function keepTracktrixLast() {
@@ -5694,15 +5733,24 @@
         banking || bankQueued || upgrading || stocking || anniversaryBusy ||
         gatheringActive || root.__merchantActiveJob || root.__merchantInventoryTidy ||
         root.__partyUpgradePreviewInFlight || (luckyUpgradeService && luckyUpgradeService.pending())) return;
+    // Tracktrix (oder Supercomputer) ganz nach hinten, der Ancient Computer davor. Ein Tausch je Durchlauf.
     var last = (Number(character.isize) || character.items.length) - 1;
-    if (last < 0 || isPersonalTracker(character.items[last])) return;
-    var source = character.items.findIndex(isPersonalTracker);
-    if (source < 0 || typeof swap !== "function") return;
-    // Native imove swaps different items, including an occupied final cell.
-    // Wait for the authoritative inventory before dispatching another command.
-    await swap(source, last);
-    var deadline = Date.now() + 2000;
-    while (runtimeCurrent() && Date.now() < deadline && !isPersonalTracker(character.items[last])) await sleep(50);
+    var names = [["tracker", "supercomputer"], ["computer"]].filter(function (group) {
+      return character.items.some(function (item) { return item && group.indexOf(item.name) >= 0; });
+    });
+    for (var pin = 0; pin < names.length; pin++) {
+      var target = last - pin, group = names[pin];
+      var wanted = function (item) { return !!item && group.indexOf(item.name) >= 0; };
+      if (target < 0 || wanted(character.items[target])) continue;
+      var source = character.items.findIndex(wanted);
+      if (source < 0 || typeof swap !== "function") return;
+      // Native imove swaps different items, including an occupied final cell.
+      // Wait for the authoritative inventory before dispatching another command.
+      await swap(source, target);
+      var deadline = Date.now() + 2000;
+      while (runtimeCurrent() && Date.now() < deadline && !wanted(character.items[target])) await sleep(50);
+      return;
+    }
   }
 
   function cleanoutPriority(entry) {
@@ -6111,6 +6159,13 @@
     } });
   }
 
+  function computerReach() {
+    // Mit Computer bedient der Server NPCs von ueberall (kaufen, verkaufen, upgraden, craften, tauschen), nur nicht aus der Bank.
+    return !String(character.map).startsWith("bank") && (character.items || []).some(function (item) {
+      return !!item && (item.name === "computer" || item.name === "supercomputer");
+    });
+  }
+
   async function merchantVisitBank(command, activity) {
     await merchantOperationStage(command, command.operationStage === "storing" ? "storing" : "retrieving");
     await closeMerchantStandForTravel();
@@ -6267,6 +6322,28 @@
     return offeringSlot<0 ? undefined : {offering:rule.offering,...(mark.offering ? {requestId:mark.requestId} : {})};
   }
 
+  // Compounds nutzen dieselben Offering-Regeln wie Upgrades (Name, Stufe von/bis, optional/erforderlich).
+  // Anders als bei Upgrades gibt es hier keine Wartemarke: fehlt ein erforderliches Offering, wird dieser Compound uebersprungen.
+  async function prepareCompoundOffering(command, slot, activity, forcedOffering) {
+    var item = character.items[slot];
+    if (!item) return undefined;
+    var checkpoint = await upgradeOfferingCheckpoint(command), level = Number(item.level)||0;
+    var rule = forcedOffering ? {offering:forcedOffering,required:true} : globalThis.partyResolveUpgradeOffering(checkpoint.upgradeOfferingRules || [],item.name,level);
+    if (!rule) return undefined;
+    var carried = carriedOfferingQuantity(checkpoint,rule.offering);
+    if (carried<1 && Number((checkpoint.upgradeOfferingStock || {})[rule.offering])>carried) {
+      try { await retrieveUpgradeOffering(command,rule.offering,undefined,item,activity); }
+      catch(error) {
+        if(String(error.reason || error.message || error)==='bankboi_pending') throw error;
+        activity.push({level:"error",message:"Compound offering retrieval blocked",details:String(error.reason || error.message || error)});
+        return rule.required ? {waiting:true} : undefined;
+      }
+      checkpoint = await upgradeOfferingCheckpoint(command);
+    }
+    if (carriedOffering(checkpoint,rule.offering)<0) return rule.required ? {waiting:true} : undefined;
+    return {offering:rule.offering};
+  }
+
   async function merchantImprove(command, activity) {
     await merchantOperationStage(command, "processing");
     var returns = [], used = {};
@@ -6276,7 +6353,7 @@
       if (!seller || !G.items[purchase.name]) { activity.push({ level: "error", message: "No seller for " + (purchase && purchase.name) }); continue; }
       var purchasePrice = G.items[purchase.name].g || 0;
       if (character.gold < purchasePrice) { await merchantVisitBank(command, activity); await withdrawMerchantCash(Math.min(purchasePrice - character.gold, Number(character.bank && character.bank.gold) || 0), command); }
-      await smart_move(find_npc(seller)); await buyConfirmed(purchase.name, 1);
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller)); await buyConfirmed(purchase.name, 1);
       var purchasedSlot = character.items.findIndex(function (item, index) { return !used[index] && item && item.name === purchase.name && (item.level || 0) === 0; });
       if (purchasedSlot >= 0) { used[purchasedSlot] = true; returns.push(purchasedSlot); }
     }
@@ -6312,7 +6389,7 @@
           await ensureOwnedItemQuantity(scrollName, refillNeeds[scrollName] || 1, command, activity);
           scrollSlot = findInventoryItemByName(scrollName);
         }
-        await smart_move(find_npc("newupgrade"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
         // Scroll procurement and travel can outlive a rule edit.
         offeringAttempt = await prepareUpgradeOffering(command, mark, slot, activity);
         if (offeringAttempt && offeringAttempt.waiting) break;
@@ -6367,7 +6444,7 @@
         await ensureOwnedItemQuantity(cscroll, 1, command, activity);
         cscrollSlot = findInventoryItemByName(cscroll);
       }
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       try {
         await compoundConfirmed(slots[0], slots[1], slots[2], cscrollSlot);
         var resultSlot = sameItem(character.items[slots[0]], {
@@ -6425,13 +6502,20 @@
             await ensureOwnedItemQuantity(scrollName, 1, command, activity);
             scrollSlot = findInventoryItemByName(scrollName);
           }
+          var compoundOffering = await prepareCompoundOffering(command, candidates[0], activity);
+          if (compoundOffering && compoundOffering.waiting) {
+            activity.push({level:"info",message:"Waiting for a required offering to compound "+autoMark.name+" from +"+level});
+            continue;
+          }
           await merchantOperationStage(command, "processing");
-          await smart_move(find_npc("newupgrade"));
+          if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
           await refreshCompoundProtection(command);
           candidates = compoundInventorySlots(command, autoMark.name, level);
           if (candidates.length < 3) continue;
           scrollSlot = findInventoryItemByName(scrollName);
           if (scrollSlot < 0) continue;
+          // Das Offering muss nach dem Weg zum Schrein noch im Beutel liegen, sonst ohne Offering weiter.
+          if (compoundOffering && findInventoryItemByName(compoundOffering.offering) < 0) compoundOffering = undefined;
           var beforeCompound = JSON.stringify(candidates.map(function (slot) { return character.items[slot]; }));
           var compoundOutputCount = function () {
             return character.items.filter(function (item) {
@@ -6440,7 +6524,7 @@
           };
           var outputsBeforeCompound = compoundOutputCount();
           try {
-            await compoundConfirmed(candidates[0], candidates[1], candidates[2], scrollSlot, {family:"compound",key:autoMark.name});
+            await compoundConfirmed(candidates[0], candidates[1], candidates[2], scrollSlot, {family:"compound",key:autoMark.name}, compoundOffering);
             var producedCompoundOutput = compoundOutputCount() > outputsBeforeCompound;
             if (producedCompoundOutput) {
               if (level + 1 === targetTier) producedThisPass++;
@@ -6509,6 +6593,7 @@
     });
     }
     command._compoundBlocked = result.compoundBlocked || [];
+    command._compoundHeld = result.compoundHeld || [];
     if (command.craftProtection.error) throw new Error(command.craftProtection.error);
   }
 
@@ -6590,7 +6675,7 @@
         throw new Error("Insufficient bank gold for " + missing + " × " + name);
       await withdrawMerchantCash(shortfall, command);
     }
-    await smart_move(find_npc("scrolls"));
+    if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
     await buyConfirmed(name, missing);
     return itemAvailability(name);
   }
@@ -6621,7 +6706,7 @@
       await withdrawMerchantCash(neededGold, command);
     }
     if (names.some(function (name) { return missing[name] > 0; })) {
-      await smart_move(find_npc("scrolls"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
       for (var buyIndex = 0; buyIndex < names.length; buyIndex += 1)
         if (missing[names[buyIndex]] > 0) await buyConfirmed(names[buyIndex], missing[names[buyIndex]]);
     }
@@ -6674,7 +6759,7 @@
       }
     }
     if (names.some(function (name) { return purchasableStatScrolls[name] && itemAvailability(name).onPlayer < needs[name]; }))
-      await smart_move(find_npc("scrolls"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
     for (var b = 0; b < names.length; b += 1) {
       if (!purchasableStatScrolls[names[b]]) continue;
       var buyCount = Math.max(0, needs[names[b]] - itemAvailability(names[b]).onPlayer);
@@ -6705,7 +6790,7 @@
         continue;
       }
       try {
-        await smart_move(find_npc("newupgrade"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
         await upgrade(itemSlot, scrollSlot);
         var appliedDeadline=Date.now()+2500;
         while ((!character.items[itemSlot] || character.items[itemSlot].stat_type!==mark.statType) && Date.now()<appliedDeadline) await sleep(100);
@@ -6763,7 +6848,7 @@
     try {
       // Travel while fully equipped. At the shrine, expose only one piece at a
       // time and put it straight back on before touching the next one.
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       for (var i = 0; i < (command.items || []).length; i += 1) {
         var mark = command.items[i];
         if (!mark || typeof mark.slot !== "string" || !sameItemState(character.slots[mark.slot], mark.item)) {
@@ -6823,6 +6908,20 @@
     var definition = G.items[item && item.name] || {};
     return ["helmet", "pants", "chest", "weapon", "amulet", "earring", "shoes", "gloves", "ring", "shield", "belt", "source", "orb", "quiver", "cape", "misc_offhand", "tool"].includes(definition.type);
   }
+  // Ringe und Ohrringe haben zwei Slots. Das Spiel waehlt ohne Angabe selbst und tauscht dabei ein gleichwertiges Stueck statt des schwaechsten.
+  // Deshalb: leeren Slot nehmen, sonst den mit der niedrigsten Stufe (bei Gleichstand den ersten).
+  function pairedEquipSlot(item) {
+    var type = (G.items[item && item.name] || {}).type;
+    var pair = type === "ring" ? ["ring1", "ring2"] : type === "earring" ? ["earring1", "earring2"] : null;
+    if (!pair) return undefined;
+    var best = null, bestLevel = Infinity;
+    pair.forEach(function (name) {
+      var worn = character.slots && character.slots[name];
+      var level = worn ? Number(worn.level) || 0 : -1;
+      if (level < bestLevel) { best = name; bestLevel = level; }
+    });
+    return best || undefined;
+  }
   async function equipDashboardItem(command) {
     if (!isDashboardEquipment(command.item)) throw new Error("item is not equipment; use its explicit Use action instead");
     if (root.partyPorcupineEquipment) await root.partyPorcupineEquipment.manual();
@@ -6836,7 +6935,7 @@
     // class-specific weapon and paired ring/earring selection native too.
     var previousHands = character.ctype === "merchant" && gatheringSession
       ? {mainhand:fingerprint(character.slots.mainhand),offhand:fingerprint(character.slots.offhand)} : null;
-    await equip(slot);
+    await equip(slot, pairedEquipSlot(command.item));
     // Gathering owns temporary tools, but manual choices own the loadout that
     // gets restored afterwards. Update only hands changed by this native equip;
     // equipping armor or an orb must not save an active tool as the normal hand.
@@ -6893,7 +6992,7 @@
         // in inventory.
         if (twoHanded && character.slots && character.slots.offhand)
           await unequip("offhand");
-        await equip(slot);
+        await equip(slot, pairedEquipSlot(items[i]));
         await sleep(250);
         var equippedNow = Object.keys(character.slots || {}).some(function (equippedSlot) {
           return sameItemState(character.slots[equippedSlot], items[i]);
@@ -6996,7 +7095,7 @@
             var buyQuantity = Math.max(0, needed - inventoryQuantity(supply.item));
             if (character.gold >= G.items[supply.item].g * buyQuantity) {
               if (buyQuantity) {
-                await smart_move(find_npc(seller));
+                if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
                 await buyConfirmed(supply.item, buyQuantity);
               }
               deliveries.push({ name: supply.item, quantity: needed });
@@ -7411,6 +7510,7 @@
         },
         visitBank: async function () { await merchantOperationStage(command, "storing"); return merchantVisitBank(command, activity); },
         deposit: function (slot) { return bankStoreFully(slot); },
+        held: function () { return command._compoundHeld || []; },
         log: function (message) { activity.push({level: "info", message: message}); },
       });
 
@@ -8258,7 +8358,7 @@
             throw new Error("Crafting material is unavailable: " + material[1] + " +" + (material[2] || 0));
         });
         await checkpoint({ phase: "crafting", craftIndex: craftIndex, crafted: startingCraft });
-        await commerceMove(craftNpc);
+        if (typeof computerReach !== "function" || !computerReach()) await commerceMove(craftNpc);
         if (craftRecipe.quest) activity.push({ level: "info", message: "Visited " +
           ((G.npcs[craftProvider] && G.npcs[craftProvider].name) || craftProvider) +
           " for required recipe " + craftLine.id });
@@ -8413,7 +8513,7 @@
           if (exactInventoryQuantity(pendingLine.id, pendingLine.level) < pendingRequired)
             throw new Error("Exchange inventory changed before travel: " + pendingLine.id);
         }
-        await smart_move(find_npc(line.reward ? itemDefinition.npc || line.id + "s" : exchangeNpc(line.id)));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(line.reward ? itemDefinition.npc || line.id + "s" : exchangeNpc(line.id)));
         for (var count = 0; count < Math.max(1, Number(line.quantity) || 1); count += 1) {
           // The preceding native exchange and its durable progress are settled.
           // Long jobs must also compress stock received after admission.
@@ -9170,13 +9270,13 @@
         await withdrawMerchantCash(shortage, command);
       }
       for (var index = 0; index < needs.length; index += 1) {
-        var request = needs[index], seller = itemSeller(request.supply.item);
-        if (!seller) throw new Error("Could not find potion seller for " + request.supply.item);
-        await smart_move(find_npc(seller));
-        await buyConfirmed(request.supply.item, request.quantity);
-        activity.push({ level: "success", message: "Restocked " + request.quantity + " × " +
-          (G.items[request.supply.item] && G.items[request.supply.item].name || request.supply.item) +
-          " to " + request.supply.max });
+        var need = needs[index], seller = itemSeller(need.supply.item);
+        if (!seller) throw new Error("Could not find potion seller for " + need.supply.item);
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
+        await buyConfirmed(need.supply.item, need.quantity);
+        activity.push({ level: "success", message: "Restocked " + need.quantity + " × " +
+          (G.items[need.supply.item] && G.items[need.supply.item].name || need.supply.item) +
+          " to " + need.supply.max });
       }
       await request("/merchant/complete", { method: "POST", body: {
         jobId: command.jobId, success: true,
@@ -9254,7 +9354,7 @@
     var activity = [];
     try {
       if (character.stand) await close_stand();
-      await smart_move("craftsman");
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move("craftsman");
       for (var mark of command.deconstructionMarks || []) {
         for (var unit = 0; unit < mark.quantity; unit += 1) {
           assertMerchantContinuation(command);
@@ -9271,7 +9371,7 @@
               assertMerchantContinuation(command);
               await withdrawMerchantCash(definition.cost - character.gold, command);
               if (character.gold < definition.cost) throw new Error("Insufficient gold: deconstruction needs " + definition.cost);
-              await smart_move("craftsman");
+              if (typeof computerReach !== "function" || !computerReach()) await smart_move("craftsman");
               assertMerchantContinuation(command);
               slot = findItem(mark.item);
               item = character.items[slot];
@@ -9328,7 +9428,7 @@
         if (character.items[inventorySlot].l) { blocked.push({id:mark.id,error:"Item is locked"}); continue; }
         var quantity = Math.min(Number(mark.quantity) || 1, Number(character.items[inventorySlot].q) || 1);
         // Named NPC destinations include the walkable interaction offset.
-        await smart_move("fancypots");
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move("fancypots");
         inventorySlot = findItem(mark.item);
         if (inventorySlot < 0 || !sameItem(character.items[inventorySlot], mark.item))
           throw new Error("NPC-sale item moved before confirmation: " + mark.item.name);
@@ -10828,8 +10928,9 @@
       return goBank(command.marked || [], command.withdrawals || [], command.goldTarget, command.returnLocation);
     }, "banking");
     if (command.type === "upgrade") return afterCombat(function () {
-      return upgradeMarked(command.items || [], command.compounds || [], command.purchases || [], command.returnLocation);
+      return upgradeMarked(command.items || [], command.compounds || [], command.purchases || [], command.returnLocation, command);
     }, "upgrading");
+    if (command.type === "crypt-enter") return afterCombat(function () { return cryptEnter(command); }, "entering the Crypt");
     if (command.type === "travel" && command.location) {
       partyLocation = command.location;
       return afterCombat(async function () {
@@ -11798,12 +11899,28 @@
     if (map === "goobrawl") return exitGoobrawlForRecovery(travel, current, command);
     if (["abtesting", "ship0"].indexOf(map) < 0)
       throw new Error("No verified event exit mechanism for " + map);
+    // A/B Testing: the arena server blocks all exits while the event is live.
+    // Wait quietly instead of hammering transport() and spamming the log.
+    if (map === "abtesting") {
+      var abtWaitStatus = eventStatus && eventStatus().abtesting;
+      var abtLive = abtWaitStatus && abtWaitStatus.live !== false;
+      if (abtLive) {
+        game_log("A/B Testing event still live; waiting for the server to end it before exit", "#94a3b8");
+        while (current() && character.map === map) {
+          var abtCurStatus = eventStatus && eventStatus().abtesting;
+          if (!abtCurStatus || abtCurStatus.live === false) break;
+          await sleep(5000);
+        }
+        if (!current() || character.map !== map) return;
+      }
+    }
     var savedExit = returnPhaseRecord(command, "event");
     travel.instanceAttempts = Math.max(travel.instanceAttempts || 0, savedExit.exitAttempts || 0);
     if (travel.instanceAttempts >= 3) {
       // Native A/B prize errors can strand an ended arena without an exit.
       // Persist before reconnecting so CODE turnover cannot create a reload loop.
-      if (map === "abtesting" && !eventStatus().abtesting && halloweenFeedCurrent() &&
+      if (map === "abtesting" &&
+          (!eventStatus().abtesting || eventStatus().abtesting.live === false) &&
           !savedExit.exitReconnectAttempted && typeof change_server === "function") {
         await persistEventExitAttempt(command, current, { exitMap: map, exitReconnectAttempted: true });
         if (!current()) return;
@@ -13089,6 +13206,14 @@
   }
   function activeCombatEvent() {
     var status = eventStatus();
+    // Fast path: when physically inside the A/B arena the event is always active,
+    // regardless of anniversary priority or missing buffs.
+    if (character.map === "abtesting" && eventSelected("abtesting")) {
+      var abtFast = status && status.abtesting;
+      if (abtFast && abtFast.live !== false) {
+        return { name: "abtesting", state: abtFast, types: [], kind: "pvp", staging: false };
+      }
+    }
     if (manuallySuppressedEvent) {
       var suppressedState = status && status[manuallySuppressedEvent.name];
       var suppressedId = suppressedState && (suppressedState.id || suppressedState.event_id) || null;
@@ -13172,6 +13297,25 @@
     return {id:String(target.id),mtype:target.mtype,event:joinedEvent,map:character.map,
       in:String(character.in || character.map),x:target.x,y:target.y,
       attackReachable:eventCombatReachable(target),observedAt:Date.now()+coordinatorClockOffset};
+  }
+
+  // Events mit eigener Kampflogik (Boss-Phasen, Teams, Streifen) bleiben unangetastet; fuer alle anderen gilt wie im Auto-Farm: Gruppe beim Priest halten.
+  var EVENT_LEASH = 250;
+  var EVENT_OWN_LOGIC = { abtesting: 1, goobrawl: 1, mrgreen: 1, mrpumpkin: 1, horseman: 1, franky: 1 };
+  function eventGroupLogic(name) { return !!name && !EVENT_OWN_LOGIC[name]; }
+  /** Wenn dieser Charakter nicht der Priest ist: Position des Priests der Gruppe (frisch, gleiche Karte), sonst null. */
+  function eventLeashPoint() {
+    try {
+      if (character.ctype === "priest" || !eventGroupLogic(joinedEvent) || character.cave || (typeof frankyCombatActive === "function" && frankyCombatActive())) return null;
+      var priest = formationMembers().filter(function (m) { return m.ctype === "priest" && m.name !== character.name; })[0];
+      return priest && isFinite(priest.x) && isFinite(priest.y) ? { x: priest.x, y: priest.y } : null;
+    } catch (_) { return null; }
+  }
+  /** Ziele in Reichweite des Priests bevorzugen; ist keines in Reichweite (Boss weit weg, Priest festgesetzt), gilt die alte Auswahl. */
+  function leashEventTargets(targets, point, leash) {
+    if (!point || !targets || !targets.length) return targets;
+    var near = targets.filter(function (t) { return Math.hypot(t.x - point.x, t.y - point.y) <= leash; });
+    return near.length ? near : targets;
   }
 
   function nearestEventTarget() {
@@ -13262,6 +13406,7 @@
       });
       return targets[0] || null;
     }
+    if (typeof leashEventTargets === "function") targets = leashEventTargets(targets, eventLeashPoint(), EVENT_LEASH);
     targets.sort(function (a, b) {
       var typePriority = eventTargetTypes.indexOf(a.mtype) - eventTargetTypes.indexOf(b.mtype);
       return typePriority || Math.hypot(a.x - character.x, a.y - character.y) -
@@ -13567,6 +13712,17 @@
       if (!event) {
         eventTargetTypes = [];
         if (joinedEvent && !eventReturnPending) {
+          // Extra guard for A/B Testing: a char not opted-in (e.g. pulled in by
+          // the leader) will have activeCombatEvent()=null but is still trapped
+          // in the arena. The coordinator already sends partyEventHint=abtesting
+          // for such chars, so this only fires as a belt-and-suspenders check.
+          if (joinedEvent === "abtesting" && character.map === "abtesting") {
+            var abtNativeStatus = eventStatus && eventStatus().abtesting;
+            if (abtNativeStatus && abtNativeStatus.live !== false) {
+              eventMissingSince = 0;
+              return;
+            }
+          }
           if (partyEventHint === joinedEvent && !(joinedEvent === "slenderman" && slenderSearch.exhausted)) {
             eventMissingSince = 0;
             return;
@@ -14071,6 +14227,13 @@
 
   async function useRecoveryPotion(options) {
     options = options || {};
+    // Vom Dashboard gesetzte Grenzen je Charakter ueberschreiben die Standardwerte der Rolle.
+    var configured = root.__potionThresholds;
+    if (configured && typeof configured === 'object') {
+      options = Object.assign({}, options);
+      if (Number(configured.hp) > 0) options.hpBelow = Number(configured.hp);
+      if (Number(configured.mp) > 0) options.mpBelow = Number(configured.mp);
+    }
     if (is_on_cooldown("use_hp")) return false;
     var hpRatio = character.max_hp > 0 ? character.hp / character.max_hp : 1;
     var mpRatio = character.max_mp > 0 ? character.mp / character.max_mp : 1;
@@ -14161,16 +14324,19 @@
 
   async function energizeLowestMana(reserveRatio) {
     if (character.ctype !== "mage" || character.max_mp <= 0) return false;
-    reserveRatio = reserveRatio == null ? 0.35 : reserveRatio;
+    reserveRatio = reserveRatio == null ? 0.25 : reserveRatio;
     var reserve = Math.ceil(character.max_mp * reserveRatio);
     var available = Math.floor(character.mp - reserve);
     if (available <= 0 || is_on_cooldown("energize") || !can_use("energize")) return false;
     var partyNames = currentPartyList();
+    // Mana-Verbraucher (Rogue mit Fan of Knives, Ranger mit Mehrfachschuss) bekommen Vorrang und werden hoeher aufgefuellt.
+    var heavy = function (member) { return member.ctype === "rogue" || member.ctype === "ranger"; };
     var candidates = (character.cave ? cavePartyMembers() : partyPositions).filter(function (member) {
       return member && sameEventTeamMember(member) && member.name !== character.name && partyNames.indexOf(member.name) >= 0 &&
         !member.rip && member.map === character.map && member.max_mp > 0 && member.mp < member.max_mp;
     }).sort(function (a, b) {
-      return a.mp / a.max_mp - b.mp / b.max_mp || a.mp - b.mp || a.name.localeCompare(b.name);
+      var ra = a.mp / a.max_mp - (heavy(a) ? 0.15 : 0), rb = b.mp / b.max_mp - (heavy(b) ? 0.15 : 0);
+      return ra - rb || a.mp - b.mp || a.name.localeCompare(b.name);
     });
     for (var i = 0; i < candidates.length; i += 1) {
       var status = candidates[i];
@@ -14178,11 +14344,11 @@
       if (!target || !is_in_range(target, "energize")) continue;
       var missing = Math.max(0, Math.floor(status.max_mp - status.mp));
       var allComfortable = candidates.every(function (member) {
-        return member.mp / member.max_mp >= 0.6;
+        return member.mp / member.max_mp >= (heavy(member) ? 0.85 : 0.6);
       });
-      // Above 60%, Energize is primarily an attack-frequency proc. Otherwise
-      // replenish gradually so the mage can distribute mana every cooldown.
-      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * 0.2));
+      // Ueber der Wohlfuehlgrenze ist Energize vor allem ein Angriffsgeschwindigkeits-Proc. Sonst wird nachgefuellt:
+      // Verbraucher mit 80 % des Fehlenden je Wurf, alle anderen mit einem Fuenftel.
+      var requested = allComfortable ? 1 : Math.max(1, Math.ceil(missing * (heavy(status) ? 0.8 : 0.2)));
       var amount = Math.min(available, requested);
       if (amount <= 0) continue;
       await use_skill("energize", target, amount);
@@ -14696,6 +14862,17 @@
       record.selection===confirmation.selection && record.target===confirmation.target && record.confirmation===confirmation.id &&
       record.at>=confirmation.startedAt && now-record.at<=1000 && record.at<=now+500;}));
   }
+  // Fan of Knives darf beim Gruppenfarmen zusaetzliche, noch unbeteiligte Monster derselben Art treffen (Pull), solange das Gruppenziel
+  // bereits bekaempft wird. Ob der Pull sicher ist, rechnet die Skill-Sicherung (safePull) mit Priest-Heilung nach.
+  function fanPullAllowed(target) {
+    if (!groupedFarming() || character.ctype !== "rogue" || !target || target.target) return false;
+    if (travelCombatActive() || (root.partyQueueClient && root.partyQueueClient.formation && root.partyQueueClient.formation.blocks())) return false;
+    // Die Gruppe kaempft bereits gegen diese Art: irgendein Monster derselben Art greift ein Gruppenmitglied an. Erst dann werden weitere mitgenommen.
+    return Object.values(parent.entities || {}).some(function (e) {
+      return e && e.visible !== false && !e.dead && e.type === "monster" && e.id !== target.id && e.mtype === target.mtype && isAttackingPartyMember(e);
+    });
+  }
+
   function groupedAttackAllowed(target) {
     if (!consoleDrainAllows(target)) return false;
     if (typeof consoleDraining === "function" && consoleDraining() && consoleDrainTargetValid(target)) return true;
@@ -14976,7 +15153,7 @@
     if (huntTravel && typeof unfinishedFight === "function" && unfinishedFight()) return reject("unfinished group fight");
     // An area cast validates all its victims, including secondary attackers.
     // The single-target selection lock must not veto those actual victims.
-    if (!huntTravel && skill !== 'cleave' && typeof leaderLockAllows === "function" && !leaderLockAllows(target)) return reject("group target lock");
+    if (!huntTravel && skill !== 'cleave' && skill !== 'fanofknives' && typeof leaderLockAllows === "function" && !leaderLockAllows(target)) return reject("group target lock");
     if (target.mtype === "tinyp" && (typeof rareTarget !== "function" || !rareTarget() || rareTarget().id !== target.id)) return reject("rare target policy");
     if (typeof rareTarget === "function" && rareTarget() && rareTarget().id === target.id) return true;
     if (target.type === "character") return validAbtestingOpponent(target);
@@ -15081,6 +15258,170 @@
     return attackers[0] || null;
   }
 
+  function cryptRequest(place, name) {
+    if (typeof enter === "function") return enter(place, name);
+    var promise = parent.push_deferred("enter");
+    parent.socket.emit("enter", { place: place, name: name });
+    return promise;
+  }
+  // Crypt: der Key-Traeger oeffnet die Instanz an der Tuer auf `cave`, die anderen treten ihr bei (kein Key noetig).
+  var cryptLastInstance = null;
+  async function cryptEnter(command) {
+    var door = (G.maps.cave.doors || []).find(function (d) { return d[4] === "crypt"; });
+    var stand = door && G.maps.cave.spawns[door[6]];
+    if (!stand) throw new Error("Crypt door unknown");
+    if (character.map === "crypt") { game_log("Crypt: already inside", "#51D2E1"); return; }
+    var holder = command.holder === character.name;
+    // Die Gruppenliste hinkt bis zu einer Minute nach: die Instanz von vorher (Liste beim Befehl, eigene letzte) zaehlt nicht.
+    var before = parent.party && parent.party[command.holder];
+    var stale = [before && before.map === "crypt" ? before["in"] : null, typeof cryptLastInstance === "string" ? cryptLastInstance : null];
+    if (holder && !character.items.some(function (i) { return i && i.name === "cryptkey"; })) throw new Error("No cryptkey in inventory");
+    await smart_move({ map: "cave", x: stand[0], y: stand[1] });
+    game_log("Crypt: at the door (" + (holder ? "key holder" : "follower of " + command.holder) + ")", "#51D2E1");
+    if (holder) {
+      await cryptRequest("crypt");
+    } else {
+      var deadline = Date.now() + 180000, joined = false;
+      while (runtimeCurrent() && Date.now() < deadline && !joined) {
+        var entry = parent.party && parent.party[command.holder];
+        if (entry && entry.map === "crypt" && entry["in"] && stale.indexOf(entry["in"]) < 0) { await cryptRequest("crypt", entry["in"]); joined = true; }
+        else await sleep(500);
+      }
+      if (!joined) throw new Error("Crypt holder did not enter in time");
+    }
+    var wait = Date.now() + 20000;
+    while (runtimeCurrent() && Date.now() < wait && character.map !== "crypt") await sleep(250);
+    if (character.map !== "crypt") throw new Error("Crypt entry not confirmed");
+    cryptLastInstance = character["in"] ? String(character["in"]) : null;
+    game_log("Crypt: entered " + character.in + " at " + Math.round(character.x) + "," + Math.round(character.y), "#51D2E1");
+    if (command.scout || (command.mobs && command.mobs.length)) {
+      // Das Spiel meldet die Instanz der Gruppe erst nach ca. einer Minute: erst loslaufen, wenn alle drinnen sind.
+      var missing = await cryptWaitForParty(command);
+      if (missing) return cryptLeave("party did not arrive: " + missing);
+      await cryptHunt(command);
+    }
+  }
+  async function cryptWaitForParty(command) {
+    var members = Array.isArray(command.members) ? command.members : Object.keys(parent.party || {});
+    var deadline = Date.now() + 200000, missing = "";
+    while (runtimeCurrent() && Date.now() < deadline) {
+      missing = members.filter(function (name) {
+        if (name === character.name) return false;
+        var entry = (parent.party || {})[name];
+        return !(entry && entry.map === "crypt" && (!entry["in"] || !character["in"] || entry["in"] === character["in"]));
+      }).join(",");
+      if (!missing) return "";
+      var danger = cryptThreat(command);
+      if (danger) return danger;
+      await sleep(1000);
+    }
+    return missing || "timeout";
+  }
+
+  // Grund, die Crypt sofort zu verlassen (null = weiter): wenig HP, Mitglied tot, nicht gewaehlter Boss in der Naehe.
+  function cryptThreat(command) {
+    if (character.rip) return "dead";
+    var minHp = Number(command.minHp) > 0 ? Number(command.minHp) : 0.5;
+    if (character.hp / character.max_hp < minHp) return "low HP";
+    var entities = parent.entities || {}, avoid = command.avoid || [], names = Object.keys(parent.party || {});
+    for (var id in entities) {
+      var e = entities[id];
+      if (!e || e.dead) continue;
+      if (e.type === "character" && names.indexOf(e.name) >= 0 && e.rip) return "ally down: " + e.name;
+      // Wandernde Bosse laufen oft nur vorbei: raus erst, wenn einer ganz nah ist oder jemanden von uns im Visier hat.
+      if (e.type === "monster" && avoid.indexOf(e.mtype) >= 0 && (distance(character, e) < 200 || names.indexOf(e.target) >= 0 || e.target === character.name)) return "boss near: " + e.mtype;
+    }
+    return null;
+  }
+  // Naechstes lebendes, sichtbares Ziel der gewaehlten Sorten in dieser Instanz.
+  function cryptTarget(mobs, avoid) {
+    var best = null, bestDistance = Infinity, entities = parent.entities || {};
+    var bosses = Object.keys(entities).map(function (id) { return entities[id]; })
+      .filter(function (e) { return e && e.type === "monster" && !e.dead && (avoid || []).indexOf(e.mtype) >= 0; });
+    for (var id in entities) {
+      var e = entities[id];
+      if (!e || e.type !== "monster" || e.dead || !e.visible || !(e.hp > 0) || mobs.indexOf(e.mtype) < 0) continue;
+      if (bosses.some(function (boss) { return distance(boss, e) < 300; })) continue;
+      var d = distance(character, e);
+      if (d < bestDistance) { best = e; bestDistance = d; }
+    }
+    return best;
+  }
+  function cryptWeakestAlly(below) {
+    var worst = null, ratio = below, names = Object.keys(parent.party || {});
+    names.forEach(function (name) {
+      var e = name === character.name ? character : (parent.entities || {})[name];
+      if (!e || e.rip || !e.max_hp) return;
+      if (e.hp / e.max_hp < ratio) { worst = e; ratio = e.hp / e.max_hp; }
+    });
+    return worst;
+  }
+  async function cryptLeave(reason) {
+    game_log("Crypt: leaving (" + reason + ")", "#f0b429");
+    var spawn = G.maps.crypt.spawns[0], exit = (G.maps.crypt.doors || [])[0], deadline = Date.now() + 120000;
+    var outside = (G.maps.cave.spawns || [])[exit ? exit[5] : 2] || { 0: -193.41, 1: -1295.83 };
+    while (runtimeCurrent() && character.map === "crypt" && Date.now() < deadline) {
+      if (character.rip) { try { await respawn(); } catch (_respawnError) { /* retry */ } await sleep(1000); continue; }
+      try {
+        // Wie der Town-Befehl: nur am Ausgang (Spawn) laeuft man durch die Tuer, sonst erst per Town dorthin.
+        if (Math.hypot(character.x - spawn[0], character.y - spawn[1]) > 90 && typeof town === "function") {
+          try { await town(); } catch (_townError) { /* retry */ }
+          var channel = Date.now() + 12000;
+          while (runtimeCurrent() && character.c && character.c.town && Date.now() < channel) await sleep(100);
+        } else {
+          await smart_move({ map: "cave", x: outside[0], y: outside[1] });
+        }
+      } catch (leaveError) { game_log("Crypt: exit attempt failed (" + String(leaveError && (leaveError.reason || leaveError.message || leaveError)) + ")", "#f0b429"); }
+      await sleep(500);
+    }
+  }
+  // Probelauf-Kampf: hinlaufen, nur die gewaehlten Mobs angreifen, bei Gefahr sofort per Town raus. scout = nur ansehen.
+  async function cryptHunt(command) {
+    var mobs = command.mobs || [], center = command.center || { map: "crypt", x: 1191, y: -385 };
+    var limit = (Number(command.huntSeconds) > 0 ? Number(command.huntSeconds) : 600) * 1000, started = Date.now();
+    var point = command.scout ? { map: "crypt", x: center.x - 278, y: center.y } : center, outcome = null;
+    var walking = smart_move(point).then(function () { outcome = { ok: true }; }, function (error) { outcome = { error: error }; });
+    while (!outcome && runtimeCurrent()) {
+      var danger = cryptThreat(command);
+      if (danger) { try { await stop("smart"); } catch (_stopError) { /* already stopped */ } return cryptLeave(danger); }
+      await sleep(300);
+    }
+    await walking;
+    if (!outcome || outcome.error) return cryptLeave("path failed to " + Math.round(point.x) + "," + Math.round(point.y) + " from " + Math.round(character.x) + "," + Math.round(character.y) + ": " + String(outcome && outcome.error && (outcome.error.reason || outcome.error.message || outcome.error)));
+    if (command.scout) {
+      var seen = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; })
+        .filter(function (e) { return e && e.type === "monster" && !e.dead; });
+      game_log("Crypt scout: " + seen.length + " monsters visible: " + seen.slice(0, 12).map(function (e) {
+        return e.mtype + "@" + Math.round(e.x) + "," + Math.round(e.y) + " hp " + e.hp + " dist " + Math.round(distance(character, e));
+      }).join("; "), "#51D2E1");
+      return cryptLeave("scout done");
+    }
+    var lastSeen = Date.now(), lastMove = 0;
+    while (runtimeCurrent() && Date.now() - started < limit) {
+      var why = cryptThreat(command);
+      if (why) return cryptLeave(why);
+      var target = cryptTarget(mobs, command.avoid);
+      if (!target) {
+        if (Date.now() - lastSeen > 30000) return cryptLeave("area clear");
+        await sleep(500);
+        continue;
+      }
+      lastSeen = Date.now();
+      if (character.ctype === "priest") {
+        var ally = cryptWeakestAlly(0.75);
+        if (ally && typeof heal === "function" && distance(character, ally) < (character.range || 180)) { try { await heal(ally); } catch (_healError) { /* cooldown */ } await sleep(100); continue; }
+      }
+      if (distance(character, target) > (character.range || 40) - 5) {
+        if (Date.now() - lastMove > 1200) { lastMove = Date.now(); smart_move({ map: character.map, x: target.x, y: target.y }).catch(function () { /* next tick */ }); }
+        await sleep(150);
+        continue;
+      }
+      if (typeof can_attack !== "function" || can_attack(target)) { try { await attack(target); } catch (_attackError) { /* cooldown */ } }
+      await sleep(100);
+    }
+    return cryptLeave("time limit");
+  }
+
   async function afterCombat(action, label) {
     var navigationOwner = farmingTravelToken;
     departurePending = true;
@@ -15112,10 +15453,23 @@
     finally { departurePending = false; }
   }
 
+  // Streuner-Rares (Dracul, Ms. Dracul ...): sie laufen weit ueber den Farm-Bereich hinaus. Ist so ein Monster eines der gewaehlten Monster des Bereichs
+  // und sichtbar, zaehlt es auf der ganzen Karte als "im Bereich", sonst wuerde nur der Fuehrende es angreifen, der es zufaellig nah genug sieht.
+  // Rare = lange Respawnzeit (normale Spot-Monster respawnen in Sekunden).
+  var ROAMING_RARE_RESPAWN_S = 300;
+  function roamingRareTarget(target, location) {
+    try {
+      if (!target || target.type !== "monster" || !location || !Array.isArray(location.monsterIds) || location.monsterIds.indexOf(target.mtype) < 0) return false;
+      if (target.map && location.map && target.map !== location.map) return false;
+      var def = G.monsters && G.monsters[target.mtype];
+      return !!def && Number(def.respawn) >= ROAMING_RARE_RESPAWN_S;
+    } catch (_) { return false; }
+  }
   function inFarmArea(target, location, margin) {
     location = location || partyLocation;
     if (!location) return true;
     if (location.in != null && String(target.in == null ? target.map : target.in) !== String(location.in)) return false;
+    if (typeof roamingRareTarget === "function" && roamingRareTarget(target, location)) return true;
     if (root.partyFarmingZones) return root.partyFarmingZones.contains(location, target, margin || 0, monsterSearchRadius);
     return (!target.map || target.map === location.map) && Math.hypot(target.x-location.x,target.y-location.y)<=monsterSearchRadius+(margin||0);
   }
@@ -16954,6 +17308,7 @@
   }
   function holdFormation(reference, reason) {
     if(independentApproachOwnsJourney())return true;
+    recordCombatMove(null, "hold", reason);
     var destination=kiteState.destination;
     if(destination && character.moving && Math.hypot(character.going_x-destination.x,character.going_y-destination.y)<2) {
       try {Promise.resolve(stop("move")).catch(function(){});}catch(_){}
@@ -17088,6 +17443,7 @@
     var chased = attackers.length > 0;
     var reference = target || attackers.sort(function (a, b) { return combatDistance(a) - combatDistance(b); })[0];
     if (!reference) return false;
+    if (selfPriest && tankAnchorMove(reference)) return true;
     if (formationState.priest !== priest.name || formationState.targetId !== reference.id) {
       // Retire only our previous combat-owned segment before adopting a new
       // target. Every class must shed the old approach and hold state.
@@ -17099,7 +17455,11 @@
     }
     var step = Math.max(1, Number(character.speed || 40) * 0.6);
     var meleeReady=formationMelee(character) && is_in_range(reference);
-    var recoveryCandidate = meleeReady ? false : recoverFormationCorner(reference, priest, selfPriest, members, step);
+    // Fernkaempfer (Mage) in Angriffsreichweite und nah beim Priest (<= 70) haben nichts zu "umgehen": die Wand-Umgehung (recoverFormationCorner)
+    // wertete den Abstand zum Wunschpunkt als festgefahrene Annaeherung und schickte den Mage im Dauerlauf hin und her.
+    var settledRanged = !selfPriest && !formationMelee(character) && is_in_range(reference) &&
+      formationDistance(character, priest) <= 70 && !formationFrame.attackers.length;
+    var recoveryCandidate = meleeReady || settledRanged ? false : recoverFormationCorner(reference, priest, selfPriest, members, step);
     // A stalled healer can fence in the warrior even when its own straight line is clear.
     // Recovery must respond to the party's inability to engage, not only a wall hit.
     var stalled=formationState.approachProgress && Date.now()-formationState.approachProgress.at>=1500;
@@ -17121,7 +17481,7 @@
     }
     var warrior = formationMelee(character);
     var mage = character.ctype === "mage";
-    var priestSpacing = 25;
+    var priestSpacing = 25, MAGE_HOLD = 70;
     var warriorPhaseBefore = formationState.warriorPhase;
     if (warrior) {
       if (!is_in_range(reference))
@@ -17237,8 +17597,10 @@
       }
     }
     if (((!avoiding && !mage && current.rangeError <= 3 && (!warrior || meleeReady)) ||
-        (mage && formationDistance(character, priest) <= priestSpacing && combatDistance(reference) <= Number(character.range) &&
-          (!heldClearance || heldClearance.risk === 0))) && !chased && current.coverage <= 0 && !current.facing) {
+        // Mage: beim Priest bleiben statt Nebenmobs zu umkreisen. Innerhalb der Haltezone (MAGE_HOLD) genuegt Angriffsreichweite und dass ihn niemand angreift;
+        // nur ganz nah am Priest (priestSpacing) gilt zusaetzlich der alte Abstand zu Nebenmobs. Wird er angegriffen (chased), weicht er wie bisher aus.
+        (mage && combatDistance(reference) <= Number(character.range) && (formationDistance(character, priest) <= MAGE_HOLD ||
+          formationDistance(character, priest) <= priestSpacing && (!heldClearance || heldClearance.risk === 0)))) && !chased && current.coverage <= 0 && !current.facing) {
       holdFormation(reference,"settled in formation");
       kiteState.targetId = null;
       if (warrior && formationState.warriorSegment) {
@@ -17428,6 +17790,36 @@
     formationState.approachProgress = null; formationState.approachIdentity = null; formationState.recovery = null;
     kiteState.targetId = null; kiteState.destination = null; kiteState.mode = "idle";
   }
+  // Entscheidungs-Mitschnitt: welche Regel (Modus + aufrufende Funktion) bewegt diesen Charakter wie oft und wie weit, in welchem Abstand zum Priest.
+  // Reine Beobachtung, aendert nichts am Verhalten. Fenster 15 min, danach Neustart der Zaehler.
+  var combatMoveLog = { since: 0, stats: {}, recent: [] };
+  function recordCombatMove(destination, mode, caller, refId) {
+    try {
+      var now = Date.now();
+      if (!combatMoveLog.since || now - combatMoveLog.since > 900000) combatMoveLog = { since: now, stats: {}, recent: [] };
+      var priest = null;
+      try { priest = formationMembers().filter(function (m) { return m.ctype === "priest" && m.name !== character.name; })[0] || null; } catch (_) { priest = null; }
+      var gap = priest ? Math.hypot(character.x - priest.x, character.y - priest.y) : null;
+      var step = destination ? Math.hypot(destination.x - character.x, destination.y - character.y) : 0;
+      var key = String(mode) + " < " + String(caller);
+      var entry = combatMoveLog.stats[key];
+      if (!entry) { if (Object.keys(combatMoveLog.stats).length >= 40) return; entry = combatMoveLog.stats[key] = { n: 0, dist: 0, gapSum: 0, gapN: 0 }; }
+      entry.n++; entry.dist += step;
+      if (gap != null) { entry.gapSum += gap; entry.gapN++; }
+      combatMoveLog.recent.push({ at: now, k: key, ref: refId == null ? null : String(refId).slice(-6), x: Math.round(character.x), y: Math.round(character.y),
+        tx: destination ? Math.round(destination.x) : null, ty: destination ? Math.round(destination.y) : null,
+        gap: gap == null ? null : Math.round(gap), hp: Math.round(100 * (Number(character.hp) || 0) / Math.max(1, Number(character.max_hp) || 1)) });
+      if (combatMoveLog.recent.length > 24) combatMoveLog.recent.shift();
+    } catch (_) { /* reine Beobachtung */ }
+  }
+  function combatMoveReport() {
+    var out = {};
+    Object.keys(combatMoveLog.stats).forEach(function (key) {
+      var e = combatMoveLog.stats[key];
+      out[key] = { n: e.n, dist: Math.round(e.dist), gap: e.gapN ? Math.round(e.gapSum / e.gapN) : null };
+    });
+    return { since: combatMoveLog.since, stats: out, recent: combatMoveLog.recent.slice(-12) };
+  }
   function sendCombatMove(target, destination, mode) {
     if(independentApproachOwnsJourney())return true;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
@@ -17437,6 +17829,7 @@
     if (old && character.moving && Math.hypot(old.x - destination.x, old.y - destination.y) < 2 &&
         Math.hypot(character.x - old.x, character.y - old.y) > Math.max(4, character.speed * 0.25)) return true;
     kiteState.destination = destination; kiteState.lastMoveAt = now; kiteState.mode = mode;
+    try { var callerMatch = /at (?:async )?([\w$.]+)/.exec(String(new Error().stack || "").split("\n")[2] || ""); recordCombatMove(destination, mode, callerMatch ? callerMatch[1] : "?", target && target.id); } catch (_) { /* Beobachtung */ }
     root.partyCombatPosition = { at: now, target: target.id, distance: combatDistance(target),
       desiredRange: desiredCombatRange(), mode: mode, movementOwner: "combat", intent:"approach", destination:destination, issuedAt:now };
     try { Promise.resolve(move(destination.x, destination.y)).catch(function (error) {
@@ -17489,7 +17882,173 @@
     }
     return best ? sendCombatMove(target, best, "event-kiting") : false;
   }
+  // Kiten darf das Farmgebiet nicht verlassen: ein Ausweichpunkt ist nur erlaubt, wenn er hoechstens KITE_LEASH ausserhalb der Gebietsgrenze liegt
+  // oder naeher an ihr als der Charakter jetzt (so kommt ein bereits abgedriftetes Mitglied zurueck). Ohne Gebiet oder ausserhalb der Karte gilt keine Leine.
+  var KITE_LEASH = 100;
+  function kiteLeashOk(point) {
+    try {
+      if (!partyLocation || !partyLocation.id || partyLocation.map !== character.map || !root.partyFarmingZones || !root.partyFarmingZones.bounds) return true;
+      var box = root.partyFarmingZones.bounds(partyLocation);
+      if (!box || box.length < 4) return true;
+      function outside(x, y) {
+        var dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
+        return Math.hypot(dx, dy);
+      }
+      var after = outside(point.x, point.y);
+      return after <= KITE_LEASH || after < outside(character.x, character.y);
+    } catch (_) { return true; }
+  }
+  // Ausweichen nur bei echter Gefahr. Wer gesund ist (ueber KITE_SAFE_HEALTH), steht still und kaempft, solange
+  //  - der Angreifer mit einem Treffer von uns stirbt, oder
+  //  - der Schaden aller Angreifer in den naechsten KITE_LOOKAHEAD_S Sekunden mindestens KITE_SAFE_PROJECTED der Max-HP uebrig laesst
+  //    und kein einzelner Treffer mehr als KITE_SAFE_HIT der aktuellen HP nimmt.
+  // So bleibt ein tankiger Priest mitten im Raum stehen (Bats, Hawks), waehrend der Rogue die Mobs zieht; bei wenig HP oder wuchtigen Mobs wird weiter ausgewichen.
+  // Fehlen Werte, wird wie bisher ausgewichen.
+  var KITE_SAFE_HEALTH = 0.6, KITE_LOOKAHEAD_S = 3, KITE_SAFE_PROJECTED = 0.5, KITE_SAFE_HIT = 0.35;
+  // Schadensfaktor aus der Verteidigung. Das Spiel hat damage_multiplier nicht in jeder Laufzeit; ohne dieses Fallback wuerde kiteWorthwhile nie rechnen.
+  function kiteDamageMultiplier(defense) {
+    var host = typeof parent !== "undefined" && parent ? parent : null;
+    if (host && typeof host.damage_multiplier === "function") return host.damage_multiplier(defense);
+    if (typeof damage_multiplier === "function") return damage_multiplier(defense);
+    var rates = [0.001, 0.001, 0.00095, 0.0009, 0.00082, 0.0007, 0.0006, 0.0005], reduction = 0, i;
+    for (i = 0; i < rates.length; i++) reduction += Math.max(0, Math.min(100, defense - i * 100)) * rates[i];
+    reduction += Math.max(0, defense - 800) * 0.0004;
+    var piercing = 0, pr = [0.001, 0.00075, 0.0005];
+    for (i = 0; i < pr.length; i++) piercing += Math.max(0, Math.min(50, -defense - i * 50)) * pr[i];
+    piercing += Math.max(0, -defense - 150) * 0.00025;
+    return Math.min(1.32, Math.max(0.05, 1 - reduction + piercing));
+  }
+  // Bedrohung durch alle Angreifer auf uns: aktuelle/maximale HP, Schaden pro Sekunde und groesster Einzeltreffer (mit Rüstung/Resistenz).
+  // null, wenn Werte fehlen; dann gilt der sichere Weg (ausweichen).
+  function kiteThreat() {
+    try {
+      var incoming = 0, biggest = 0;
+      var all = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; });
+      for (var i = 0; i < all.length; i++) {
+        var m = all[i];
+        if (!m || m.type !== "monster" || !m.visible || m.dead || m.target !== character.name) continue;
+        var md = (G.monsters && G.monsters[m.mtype]) || {};
+        var atk = Number(m.attack != null ? m.attack : md.attack), freq = Number(m.frequency != null ? m.frequency : md.frequency);
+        if (!isFinite(atk) || !isFinite(freq)) return null;
+        var defense = (m.damage_type || md.damage_type) === "magical" ? character.resistance : character.armor;
+        var hit = atk * kiteDamageMultiplier(Number(defense) || 0) * 1.1;
+        incoming += hit * freq; biggest = Math.max(biggest, hit);
+      }
+      var max = Number(character.max_hp), cur = Number(character.hp);
+      if (!isFinite(max) || max <= 0 || !isFinite(cur)) return null;
+      return { cur: cur, max: max, incoming: incoming, biggest: biggest };
+    } catch (_) { return null; }
+  }
+  // Ungefaehrlich: gesund, die HP nach KITE_LOOKAHEAD_S Sekunden Schaden bleiben ueber KITE_SAFE_PROJECTED der Max-HP, kein Einzeltreffer ueber KITE_SAFE_HIT der aktuellen HP.
+  function threatIsLow(t) {
+    return !!t && t.cur / t.max > KITE_SAFE_HEALTH && (t.cur - t.incoming * KITE_LOOKAHEAD_S) / t.max > KITE_SAFE_PROJECTED && t.biggest < t.cur * KITE_SAFE_HIT;
+  }
+  function kiteWorthwhile(attacker) {
+    try {
+      if (!attacker) return true;
+      var def = (G.monsters && G.monsters[attacker.mtype]) || {};
+      var hp = Number(attacker.hp), mine = Number(character.attack);
+      var type = character.damage_type || (G.classes && G.classes[character.ctype] && G.classes[character.ctype].damage_type) || "physical";
+      var theirs = Number(type === "magical" ? (attacker.resistance != null ? attacker.resistance : def.resistance) : (attacker.armor != null ? attacker.armor : def.armor)) || 0;
+      if (isFinite(hp) && isFinite(mine) && mine > 0 && hp <= mine * 0.9 * kiteDamageMultiplier(theirs)) return false;
+      return !threatIsLow(kiteThreat());
+    } catch (_) { return true; }
+  }
+
+  // Sammelpunkt des Priests (Tank-Modus). Rein: Schwerpunkt der uebergebenen Punkte, auf den Bereich begrenzt, mit Traegheit
+  // (nur bei mehr als ANCHOR_SHIFT Verschiebung und hoechstens alle ANCHOR_REFRESH_MS), damit die Gruppe nicht jedem Mob hinterherlaeuft.
+  var ANCHOR_RADIUS = 30, ANCHOR_SHIFT = 100, ANCHOR_REFRESH_MS = 4000, ANCHOR_MARGIN = 40, ANCHOR_REACH = 450, TANK_CALM_MS = 2000;
+  var anchorState = { x: null, y: null, at: 0, dangerAt: 0 };
+  function anchorPoint(points, box, previous, now, fallback) {
+    if (!points || !points.length) return previous || fallback || null;
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < points.length; i++) { cx += points[i].x; cy += points[i].y; }
+    cx /= points.length; cy /= points.length;
+    if (box && box.length >= 4) {
+      var lowX = box[0] + ANCHOR_MARGIN, highX = box[2] - ANCHOR_MARGIN, lowY = box[1] + ANCHOR_MARGIN, highY = box[3] - ANCHOR_MARGIN;
+      cx = lowX <= highX ? Math.max(lowX, Math.min(highX, cx)) : (box[0] + box[2]) / 2;
+      cy = lowY <= highY ? Math.max(lowY, Math.min(highY, cy)) : (box[1] + box[3]) / 2;
+    }
+    if (!previous || previous.x == null) return { x: cx, y: cy, at: now };
+    if (Math.hypot(previous.x - cx, previous.y - cy) < ANCHOR_SHIFT || now - previous.at < ANCHOR_REFRESH_MS) return previous;
+    return { x: cx, y: cy, at: now };
+  }
+  // Tank-Modus: der Priest ist tanky genug und steht am Sammelpunkt, statt den Mobs auszuweichen; Mage (haelt sich am Priest) und Rogue (bleibt in Heilreichweite)
+  // folgen daraus von selbst. Gibt true zurueck, wenn die Bewegung dieses Ticks damit erledigt ist. Sonst false: dann gilt das bisherige Verfahren.
+  function tankAnchorMove(reference) {
+    try {
+      var now = Date.now();
+      // Hunt: Die Hunt-Ziele liegen oft weit ueber den Farm-Bereich verstreut; der Priest sammelt sie wie im Auto-Farm am Schwerpunkt (Massenpull),
+      // damit Mage (Energize 320) und Rogue (Heilreichweite) bei ihm bleiben. Gefahrenpruefung (threatIsLow) bleibt unveraendert.
+      var huntLead = !!(reference && typeof huntCombatTarget !== "undefined" && huntCombatTarget && reference.mtype === huntCombatTarget);
+      var eventLead = !!(reference && joinedEvent && !eventTraveling && typeof eventGroupLogic === "function" && eventGroupLogic(joinedEvent) && eventTargetTypes.indexOf(reference.mtype) >= 0);
+      // Cave of Many Dreams: Der Priest sammelt die Gegner einer Begegnung am Schwerpunkt wie im Hunt; Rogue und Mage folgen ueber die Formation.
+      // Nur mit gueltigem Cave-Ziel (nicht waehrend einer offenen Begegnung); die Gefahrenpruefung unten bleibt unveraendert.
+      var caveLead = !!(character.cave && !character.cave.paused && reference && typeof dungeonTargetAllowed === "function" && dungeonTargetAllowed(reference));
+      huntLead = huntLead || eventLead || caveLead;
+      if (character.ctype !== "priest" || (character.cave && !caveLead) || !(partyLocation || huntLead) || farmingMode === "scatter" || (joinedEvent && !eventLead) || eventTraveling || !reference) {
+        if (character.ctype === "priest" && reference) recordCombatMove(null, "anchor-skip", !(partyLocation || huntLead) ? "no area and no hunt/event target" : farmingMode === "scatter" ? "scatter" : joinedEvent && !eventLead ? "event with own logic" : eventTraveling ? "event travelling" : "other");
+        return false;
+      }
+      if (!threatIsLow(kiteThreat())) { anchorState.dangerAt = now; recordCombatMove(null, "anchor-skip", "threat not low"); return false; }
+      if (now - anchorState.dangerAt < TANK_CALM_MS) { recordCombatMove(null, "anchor-skip", "calm window"); return false; }
+      if (!huntLead && (roamingRareTarget(reference, partyLocation) || !inFarmArea(character, partyLocation, 100))) { recordCombatMove(null, "anchor-skip", "outside farm area"); return false; }
+      var wanted = {}, ids = caveLead ? [] : eventLead ? eventTargetTypes.slice() : huntLead ? [huntCombatTarget] : ((partyLocation.monsterIds || []).concat(typeof monsterFocus !== "undefined" && monsterFocus || [], [reference.mtype]));
+      ids.forEach(function (id) { wanted[id] = true; });
+      var points = Object.keys(parent.entities || {}).map(function (id) { return parent.entities[id]; }).filter(function (e) {
+        return e && e.type === "monster" && e.visible && !e.dead && (caveLead ? dungeonTargetAllowed(e) : wanted[e.mtype]) && (!e.map || e.map === character.map) &&
+          Math.hypot(e.x - character.x, e.y - character.y) <= ANCHOR_REACH && (huntLead || (inFarmArea(e, partyLocation, 0) && !roamingRareTarget(e, partyLocation)));
+      }).map(function (e) { return { x: e.x, y: e.y }; });
+      var box = null;
+      try { box = !huntLead && root.partyFarmingZones && root.partyFarmingZones.bounds ? root.partyFarmingZones.bounds(partyLocation) : null; } catch (_) { box = null; }
+      var next = anchorPoint(points, box, anchorState.x == null ? null : anchorState, now, huntLead ? { x: character.x, y: character.y, at: now } : { x: partyLocation.x, y: partyLocation.y, at: now });
+      if (!next || !isFinite(next.x) || !isFinite(next.y)) return false;
+      anchorState.x = next.x; anchorState.y = next.y; anchorState.at = next.at;
+      var gap = Math.hypot(character.x - next.x, character.y - next.y);
+      if (gap > ANCHOR_RADIUS) {
+        if (typeof can_move_to === "function" && !can_move_to(next.x, next.y)) { recordCombatMove(null, "anchor-skip", "anchor point unreachable"); return false; }
+        sendCombatMove(reference, { x: next.x, y: next.y }, "anchor-move");
+        if (root.partyCombatPosition) { root.partyCombatPosition.anchor = { x: next.x, y: next.y, gap: gap, mobs: points.length }; root.partyCombatPosition.reason = "moving to the group anchor"; }
+        return true;
+      }
+      holdFormation(reference, "holding the group anchor");
+      kiteState.targetId = null;
+      if (root.partyCombatPosition) { root.partyCombatPosition.mode = "anchor-hold"; root.partyCombatPosition.anchor = { x: next.x, y: next.y, gap: gap, mobs: points.length }; }
+      return true;
+    } catch (_) { return false; }
+  }
+  // Scatter laeuft nur gegen klar unterlegene Monster: stehen bleiben statt Abstand halten.
+  function scatterHolds() {
+    return typeof farmingMode !== "undefined" && farmingMode === "scatter" && !character.cave && character.hp > character.max_hp * 0.6;
+  }
+  var lastBurstPull = 0;
+  // Mage zieht in Scatter schwache Farm-Monster heran: cburst mit je 1 Mana trifft bis zu 16 auf einmal.
+  async function burstPull() {
+    var now = Date.now(), type = partyFarmingMonsterType;
+    if (character.ctype !== "mage" || !scatterHolds() || joinedEvent || !type || now - lastBurstPull < 5000) return false;
+    var monster = G.monsters[type], skill = G.skills.cburst;
+    if (!monster || !skill || !(monster.attack > 0) || monster.cooperative || monster.special || monster.reflection || monster["1hp"] || monster.abilities) return false;
+    if (!can_use("cburst") || is_on_cooldown("cburst")) return false;
+    var mine = 0, free = [];
+    Object.keys(parent.entities || {}).forEach(function (id) {
+      var m = parent.entities[id];
+      if (!m || m.type !== "monster" || m.dead || !m.visible) return;
+      if (m.target === character.name) mine++;
+      else if (!m.target && m.mtype === type && is_in_range(m, "cburst")) free.push(m);
+    });
+    // Alle Angreifer zusammen duerfen hoechstens 5 % des Lebens je Sekunde kosten.
+    var room = Math.floor(character.max_hp * 0.05 / (monster.attack * (monster.frequency || 1))) - mine;
+    var count = Math.min(16, room, free.length);
+    if (count < 4 || character.mp - skill.mp - count < character.max_mp * 0.3) return false;
+    lastBurstPull = now;
+    var result = "cast";
+    try { await use_skill("cburst", free.slice(0, count).map(function (m) { return [m.id, 1]; })); }
+    catch (error) { result = String(error && (error.reason || error.message) || error); }
+    if (typeof queueCombatEvent === "function") queueCombatEvent("combat", "cburst pull: " + result, { monster: type, count: count, mp: character.mp }, "cburst");
+    return result === "cast";
+  }
   async function kiteIfNeeded(target) {
+    if (typeof scatterHolds === "function" && scatterHolds()) return false;
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
     var attacker = target && target.target === character.name ? target : Object.keys(parent.entities || {})
@@ -17498,6 +18057,7 @@
       }).sort(function (a, b) { return combatDistance(a) - combatDistance(b); })[0];
     if (!attacker || attacker.dead) { kiteState.targetId = null; return false; }
     if (target && (target.id === attacker.id || eventBossMovement(target)) && !is_in_range(target) && await approachCombatTarget(target)) return true;
+    if (!kiteWorthwhile(attacker)) { kiteState.targetId = null; return false; }
     if (kiteState.targetId !== attacker.id) { kiteState.targetId = attacker.id; kiteState.direction = 1; }
     var dx = character.x - attacker.x, dy = character.y - attacker.y;
     var radius = Math.hypot(dx, dy), angle = Math.atan2(dy, dx);
@@ -17510,12 +18070,12 @@
     for (var i = 0; i < signs.length; i++) {
       var nextAngle = angle + turn * signs[i];
       var point = { x: attacker.x + nextRadius * Math.cos(nextAngle), y: attacker.y + nextRadius * Math.sin(nextAngle) };
-      if (eventKitePoint(point, target) && safeCombatPoint(point, attacker)) {
+      if (kiteLeashOk(point) && eventKitePoint(point, target) && safeCombatPoint(point, attacker)) {
         kiteState.direction = signs[i]; return sendCombatMove(attacker, point, "kiting");
       }
     }
     var outward = { x: character.x + Math.cos(angle) * step, y: character.y + Math.sin(angle) * step };
-    if (eventKitePoint(outward, target) && safeCombatPoint(outward, attacker)) return sendCombatMove(attacker, outward, "escaping");
+    if (kiteLeashOk(outward) && eventKitePoint(outward, target) && safeCombatPoint(outward, attacker)) return sendCombatMove(attacker, outward, "escaping");
     if (eventCornerStep(target, attacker, step)) return true;
     root.partyCombatPosition = { at: Date.now(), target: attacker.id, distance: combatDistance(attacker),
       desiredRange: desiredCombatRange(), mode: "blocked", movementOwner: "combat",
@@ -17601,9 +18161,10 @@
   async function approachCombatTarget(target) {
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return frankyMovementTick(target);
     if (!target || target.dead) { eventCombatDetour=null; return false; }
+    if (character.ctype === "priest" && joinedEvent && eventGroupLogic(joinedEvent) && tankAnchorMove(target)) return true;
     var delta = combatDistance(target) - desiredCombatRange();
     var tolerance = Math.min(3, Math.max(0.5, Number(character.range) * 0.01));
-    if (Math.abs(delta) <= tolerance && is_in_range(target)) { eventCombatDetour=null; return false; }
+    if ((Math.abs(delta) <= tolerance || delta < 0 && typeof scatterHolds === "function" && scatterHolds()) && is_in_range(target)) { eventCombatDetour=null; return false; }
     var destination = combatApproachPoint(target);
     var dx = destination.x - character.x, dy = destination.y - character.y, length = Math.hypot(dx, dy);
     var step = Math.min(length, Math.max(1, Number(character.speed || 40) * 0.6));
@@ -17624,6 +18185,7 @@
   }
 
   root.sharedRoutine = {
+    burstPull: burstPull,
     merchantVisibilityActive: function () { return Date.now() < merchantVisibilityUntil; },
     describeAttackRange: function (target) {
       if (!target || target.mtype !== "crab" || typeof get_width !== "function" || typeof get_height !== "function") return null;
@@ -17821,6 +18383,7 @@
     isStocking: function () { return stocking; },
     isUpgrading: function () { return upgrading; },
     stockUp: stockUp,
+    potionThresholds: function () { return root.__potionThresholds || null; },
     getItemAvailability: itemAvailability,
     separateFromParty: async function (minimumDistance) {
       minimumDistance = minimumDistance || 16;
@@ -18040,6 +18603,7 @@
       if (typeof frankyCombatActive === "function" && frankyCombatActive()) return frankyTargetAllowed(target);
       if (target.target && !isAttackingPartyMember(target)) return false;
       if (groupedAttackAllowed(target)) return true;
+      if (skill === "fanofknives" && fanPullAllowed(target)) return true;
       return groupedFarming() && groupedFresh() && groupedCombat.committed &&
         isAttackingPartyMember(target) && (!travelCombatActive() || huntTravelDefense());
     },

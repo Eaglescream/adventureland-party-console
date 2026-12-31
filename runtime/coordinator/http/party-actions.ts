@@ -117,6 +117,25 @@ export function createPartyActionRoutes(state: PartyActionState, ports: PartyAct
     ports.persist();
     return res.json({ ok: true, queued: names });
   }
+  /** Probelauf: alle Online-Kaempfer gehen zur Crypt-Tuer; der Key-Traeger oeffnet, die anderen treten seiner Instanz bei. */
+  function crypt(req: HttpRequest, res: HttpResponse): unknown {
+    const body = requestObject(req.body);
+    const names = ports.members().filter((name) => ports.active().includes(name));
+    const holder = typeof body.holder === "string" ? body.holder : "";
+    if (!names.includes(holder)) return res.status(400).json({ error: "holder must be an online party member", online: names });
+    const hunt = {
+      mobs: Array.isArray(body.mobs) ? body.mobs.filter((m): m is string => typeof m === "string" && /^[a-z0-9_]+$/i.test(m)) : [],
+      avoid: Array.isArray(body.avoid) ? body.avoid.filter((m): m is string => typeof m === "string" && /^[a-z0-9_]+$/i.test(m)) : [],
+      center: travelLocation(requestObject(body.center)) ?? undefined,
+      minHp: Number(body.minHp) > 0 && Number(body.minHp) < 1 ? Number(body.minHp) : undefined,
+      huntSeconds: Number(body.huntSeconds) > 0 ? Math.min(3600, Number(body.huntSeconds)) : undefined,
+      scout: body.scout === true,
+      members: names,
+    };
+    for (const name of names) state.commands[name] = { id: ports.nextCommand(), type: "crypt-enter", holder, ...hunt };
+    ports.persist();
+    return res.json({ ok: true, holder, queued: names });
+  }
   function upgrades(_req: HttpRequest, res: HttpResponse): unknown {
     const names = ports
       .active()
@@ -154,5 +173,5 @@ export function createPartyActionRoutes(state: PartyActionState, ports: PartyAct
     try { ports.dungeon?.release(); return true; }
     catch (error) { res.status(409).json({ error: String(error) }); return false; }
   }
-  return { travel, checkpoint, bank, town, upgrades, escapeState, escape, resume };
+  return { travel, checkpoint, bank, town, upgrades, crypt, escapeState, escape, resume };
 }

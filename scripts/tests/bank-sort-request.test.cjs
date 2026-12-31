@@ -170,3 +170,20 @@ test('restart recovers a held sort item before ordinary bank work is allowed to 
  t.r.root.__partyBankSortJournal=[{slot:0,floor:'bank',identities:[t.r.bankStackIdentity(t.r.character.items[0])]}];
  await t.r.recoverBankSortBeforeWork();assert.equal(t.r.character.items[0],null);assert.equal(t.r.bankSortRecovered,true);
 });
+test('a swap that never left the bank is discarded instead of blocking the merchant forever',async()=>{
+ const t=client();await t.enter();const item=t.bank.items0[0];
+ const pending={pack:'items0',slot:0,inventory:t.r.bankSortItemState(item),bank:'null'};
+ t.r.rememberBankSortBuffers([0],[item],pending);
+ t.r.character.items[0]={name:'hpamulet',level:0};
+ await t.r.bankSortMove('main');
+ assert.equal(t.r.bankSortBufferJournal().length,0);assert.equal(t.r.character.items[0].name,'hpamulet');assert.equal(t.bank.items0[0],item);
+});
+test('a swap whose item was stored elsewhere and whose slot was reused is discarded',async()=>{
+ const t=client();await t.enter();const item=t.bank.items0[0];
+ const pending={pack:'items0',slot:0,inventory:t.r.bankSortItemState(item),bank:'null'};
+ t.bank.items0[0]=null;t.bank.items0[5]=item;
+ t.r.rememberBankSortBuffers([0],[item],pending);
+ t.r.character.items[0]={name:'hpbelt',level:0};
+ await t.r.bankSortMove('main');
+ assert.equal(t.r.bankSortBufferJournal().length,0);assert.equal(t.r.character.items[0].name,'hpbelt');
+});

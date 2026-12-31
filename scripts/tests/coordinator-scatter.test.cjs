@@ -26,3 +26,11 @@ test('membership change resets learning; explicit policy still overrides automat
  assert.deepEqual(s.scatterMonsterTypes,[]);assert.equal(s.scatterEpoch,3);assert.equal(s.partyFarmingMode,'default');
  s.farmingPolicy='scatter';observeScatter(s,['P'],{},undefined,[],101);assert.equal(s.partyFarmingMode,'scatter');
 });
+
+test('Hunt: gelernte Ein-Treffer-Typen bleiben Scatter (Kills/min), andere Hunt-Ziele laufen als Gruppe',()=>{
+ const mk=policy=>({...state(),farmingPolicy:policy});
+ const goo={name:'P',farmingMonsterType:'goo'},bee={name:'P',farmingMonsterType:'bee'};
+ const h=mk('hunt');observeScatter(h,['P','W'],{P:goo},goo,[],100);assert.equal(h.partyFarmingMode,'scatter');
+ const g=mk('hunt');observeScatter(g,['P','W'],{P:bee},bee,[],100);assert.equal(g.partyFarmingMode,'default');
+ const x=mk('default');observeScatter(x,['P','W'],{P:goo},goo,[],100);assert.equal(x.partyFarmingMode,'default');
+});

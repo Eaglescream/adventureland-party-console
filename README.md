@@ -1,5 +1,7 @@
 # Adventureland Party Console
 
+> **Eagle fork.** This repository is a fork of [Ryan-Haines/adventureland-party-console](https://github.com/Ryan-Haines/adventureland-party-console) (MIT). All credit for the console, its architecture and the original code goes to the upstream project and its contributors; the license text and copyright notice are kept unchanged. This fork adds local features on the `eagle` branch (gear planner and gear farm v2, Cave of Many Dreams automation, class skill fixes, group-separation fixes, and more) - see [docs/EAGLE_FORK.md](docs/EAGLE_FORK.md) for the list and for how to pull upstream updates.
+
 For editable Windows packages, Docker images, release publishing, and dashboard-managed updates, see [Distribution and updates](docs/distribution.md).
 
 Run Adventure Land characters in Steam or headless, and manage them from a browser.

@@ -133,7 +133,7 @@ export function installFarmingAndTravelRoutes<Handler>(
 }
 
 export interface MerchantControlsHandlers<Handler> {
-  partyActionRoutes: { resume: Handler; town: Handler; upgrades: Handler };
+  partyActionRoutes: { resume: Handler; town: Handler; upgrades: Handler; crypt: Handler };
   merchantSettingsRoutes: {
     bankSort?: { configure: Handler; checkpoint: Handler };
     configure: Handler;
@@ -163,6 +163,7 @@ export function installMerchantControlsRoutes<Handler>(
   router.post("/party-api/escape/resume", handlers.partyActionRoutes.resume);
   router.post("/party-api/town-party", handlers.partyActionRoutes.town);
   router.post("/party-api/upgrade-party", handlers.partyActionRoutes.upgrades);
+  router.post("/party-api/dungeon/crypt", handlers.partyActionRoutes.crypt);
   if (handlers.merchantSettingsRoutes.bankSort) {
     router.post("/party-api/merchant/bank-sort", handlers.merchantSettingsRoutes.bankSort.configure);
     router.post("/party-api/merchant/bank-sort/checkpoint", handlers.merchantSettingsRoutes.bankSort.checkpoint);

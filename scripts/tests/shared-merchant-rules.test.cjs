@@ -50,8 +50,8 @@ test('production decrements remaining quantity once across persisted retry; stoc
  let s=fixture();s.autoUpgradeMarks.M={'cap@+0':{tiers:1,quantity:2}};s.statuses={F:{items:[{slot:0,item:{name:'cap',level:9}}]}};
  const body={id:'one',kind:'upgrade',item};beginProduction(s,body);finishProduction(s,'one',true);assert.equal(s.autoUpgradeMarks.M['cap@+0'].quantity,1);
  s=JSON.parse(JSON.stringify(s));beginProduction(s,body);finishProduction(s,'one',true);assert.equal(s.autoUpgradeMarks.M['cap@+0'].quantity,1);
- beginProduction(s,{...body,id:'two'});finishProduction(s,'two',true);assert.equal(s.autoUpgradeMarks.M['cap@+0'].quantity,0);assert.ok(s.autoUpgradeMarks.M['cap@+0']);
- assert.throws(()=>beginProduction(s,{...body,id:'three',automatic:{family:'upgrade',key:'cap@+0'}}),/quota completed/);
+ beginProduction(s,{...body,id:'two'});finishProduction(s,'two',true);assert.equal(s.autoUpgradeMarks.M['cap@+0'],undefined);
+ assert.throws(()=>beginProduction(s,{...body,id:'three',automatic:{family:'upgrade',key:'cap@+0'}}),/rule removed/);
 });
 test('failed production and edited rules do not consume a new quantity; unlimited remains unlimited',()=>{
  const s=fixture();s.autoUpgradeMarks.M={'cap@+0':{tiers:1,quantity:2}};const body={id:'a',kind:'upgrade',item};beginProduction(s,body);finishProduction(s,'a',false);assert.equal(s.autoUpgradeMarks.M['cap@+0'].quantity,2);
@@ -61,6 +61,6 @@ test('failed production and edited rules do not consume a new quantity; unlimite
 test('only final-level compound output consumes quota, and overlapping attempts are rejected',()=>{
  const s=fixture();s.autoCompounds.M=[{name:'ring',targetTier:2,quantity:1}];beginProduction(s,{id:'a',kind:'compound',item:{name:'ring',level:0}});
  assert.throws(()=>beginProduction(s,{id:'b',kind:'compound',item:{name:'ring',level:1}}),/recovery pending/);finishProduction(s,'a',true);assert.equal(s.autoCompounds.M[0].quantity,1);
- beginProduction(s,{id:'b',kind:'compound',item:{name:'ring',level:1}});finishProduction(s,'b',true);assert.equal(s.autoCompounds.M[0].quantity,0);
+ beginProduction(s,{id:'b',kind:'compound',item:{name:'ring',level:1}});finishProduction(s,'b',true);assert.equal(s.autoCompounds.M.length,0);
  assert.throws(()=>beginProduction(s,{id:'b',kind:'upgrade',item}),/identity changed/);
 });

@@ -233,6 +233,15 @@ function consumeQuotas(state: State, attempt: ProductionAttempt): void {
     const current = rule(state,target.family,target.key);
     if (JSON.stringify(current) !== target.signature || !current || typeof current !== 'object') continue;
     current.quantity = Math.max(0, quantity(current) - 1);
+    // Aufgebrauchte Regel (Menge 0) verschwindet aus der Liste; der Gearplaner legt sie bei Bedarf neu an.
+    if (current.quantity === 0) {
+      const owner = String(state.merchantCharacter);
+      if (target.family === 'upgrade') delete state.autoUpgradeMarks[owner]?.[target.key];
+      else {
+        const list = state.autoCompounds[owner], index = list ? list.findIndex(value => value.name === target.key) : -1;
+        if (list && index >= 0) list.splice(index, 1);
+      }
+    }
   }
 }
 
@@ -256,7 +265,15 @@ function automaticOfferingGuard(state: State, body: Record<string, unknown>, nam
   if (selected?.required && body.offering !== selected.offering) throw Error('Required upgrade offering missing');
   if (body.offering && selected?.offering !== body.offering) throw Error('Upgrade offering rule changed');
 }
+/** Compounds teilen sich die Offering-Regeln mit Upgrades; eine abweichende Angabe wird abgelehnt. */
+function compoundOfferingGuard(state: State, body: Record<string, unknown>, name: string, level: number): void {
+  if (body.offering === undefined) return;
+  if (!isUpgradeOffering(body.offering)) throw Error('Invalid compound offering');
+  const selected = resolveUpgradeOffering(state.upgradeOfferingRules || [], name, level);
+  if (selected?.offering !== body.offering) throw Error('Compound offering rule changed');
+}
 function offeringGuard(state: State, body: Record<string, unknown>, name: string, level: number): void {
+  if (body.kind === 'compound') return compoundOfferingGuard(state, body, name, level);
   if (body.kind !== 'upgrade') return;
   if (body.offering !== undefined && !isUpgradeOffering(body.offering)) throw Error('Invalid upgrade offering');
   manualOfferingGuard(state, body, name, level);
