@@ -5,7 +5,7 @@ import { dungeonsOff } from "./dungeon-mode";
 import type { FarmingPolicy } from "./farming-policy";
 
 type Step = { monsterId: string; name: string; score: number; next: number; stat: string; amount: number; hours: number };
-type View = { enabled: boolean; message: string; current: Step | null; next: Step[]; open: number; done: number; rare: string[]; risky: string[] };
+type View = { enabled: boolean; message: string; current: Step | null; next: Step[]; open: number; done: number; rare: { monsterId: string; name: string; stat: string; amount: number; need: number }[]; risky: string[]; slow: string[] };
 
 // Gemeinsamer Stand fuer Modus-Knopf und Panel.
 let view: View | null = null;
@@ -48,7 +48,7 @@ export function TracktrixModePanel() {
   const current = useTracktrix();
   if (!current?.enabled) return null;
   const step = current.current;
-  const skipped = [...current.rare, ...current.risky];
+  const skipped = [...current.risky, ...current.slow];
   return (
     <div className="mt-2 rounded border border-violet-800/70 bg-[#07110f] p-2 text-xs text-emerald-100/80">
       <p className="font-mono text-[10px] uppercase text-violet-300">TrackTrix · on</p>
@@ -62,7 +62,10 @@ export function TracktrixModePanel() {
       {current.next.length > 0 && <ul className="mt-2 text-emerald-100/55">
         {current.next.map((s) => <li key={s.monsterId} className="flex justify-between gap-2"><span>then {s.name}: +{s.amount} {s.stat}</span><span>{eta(s.hours)}</span></li>)}
       </ul>}
-      <p className="mt-2 text-emerald-100/45" title={skipped.join(", ")}>{current.open} open · {current.done} complete · {skipped.length} skipped (bosses, events, too strong)</p>
+      {current.rare.length > 0 && <p className="mt-2 text-amber-100/80" title={current.rare.map((r) => `${r.name}: ${num(r.need)} more for +${r.amount} ${r.stat}`).join("\n")}>
+        Rare spawns on watch ({current.rare.length}): {current.rare.slice(0, 5).map((r) => r.name).join(", ")}{current.rare.length > 5 ? " …" : ""}
+      </p>}
+      <p className="mt-2 text-emerald-100/45" title={skipped.join(", ")}>{current.open} open · {current.done} complete · {skipped.length} skipped (too slow or too deadly)</p>
     </div>
   );
 }
