@@ -216,10 +216,12 @@ export function createLuckyUpgrade(ports: Ports) {
   async function tidy(lucky: unknown): Promise<void> {
     await recover();
     if (active || !validSlot(lucky)) return;
-    const tracker = ports.item(41);
-    const pinned = tracker?.name === 'tracker' || tracker?.name === 'supercomputer';
-    const targets = Array.from({length: 42}, (_, i) => i).filter(i => i !== lucky && !(pinned && i === 41));
-    const ordered = Array.from({length: 42}, (_, i) => pinned && i === 41 ? null : copy(ports.item(i))).filter((item): item is Item => !!item);
+    const personal = (item: Item | null | undefined) => item?.name === 'tracker' || item?.name === 'supercomputer' || item?.name === 'computer';
+    // Tracktrix/Computer am Ende bleiben liegen; der Computer sitzt neben der Tracktrix auf 40.
+    const pinned = new Set<number>(personal(ports.item(41)) ? [41] : []);
+    if (pinned.has(41) && ports.item(40)?.name === 'computer') pinned.add(40);
+    const targets = Array.from({length: 42}, (_, i) => i).filter(i => i !== lucky && !pinned.has(i));
+    const ordered = Array.from({length: 42}, (_, i) => pinned.has(i) ? null : copy(ports.item(i))).filter((item): item is Item => !!item);
     if (ordered.length > targets.length) throw failure('no room to keep lucky slot empty');
     active = true;
     try {

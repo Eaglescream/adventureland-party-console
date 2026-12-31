@@ -3842,7 +3842,7 @@
     try {
       var vendor = find_npc("fancypots");
       if (!vendor) throw new Error("fancypots vendor not found");
-      await smart_move(vendor);
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(vendor);
       currentQuantity = quantity(potionName);
       needed = Math.max(0, targetQuantity - currentQuantity);
       if (needed && character.gold >= potion.g * needed) {
@@ -3966,18 +3966,18 @@
           purchased.push(purchase);
           continue;
         }
-        await smart_move(find_npc(seller));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
         await buy(purchase.name, 1);
         purchased.push(purchase);
       }
       if (goldNeeded) {
-        await smart_move(find_npc("scrolls"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
         for (var scroll in required) {
           var missing = Math.max(0, required[scroll] - inventoryQuantity(scroll));
           if (missing) await buy(scroll, missing);
         }
       }
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       for (var i = 0; i < work.length; i += 1) {
         var itemSlot = findMarkedItem(work[i].mark);
         for (var step = 0; step < work[i].tiers; step += 1) {
@@ -4721,7 +4721,7 @@
       if (!command.unload) return;
       for (var slot = 0; slot < character.items.length; slot += 1) {
         var item = character.items[slot];
-        if (!item || (command.protectedItems || []).concat((command.retrievals || []).map(function (r) { return r.item; })).some(function (wanted) { return bankStackIdentity(wanted) === bankStackIdentity(item); })) continue;
+        if (!item || (typeof isPersonalTracker === "function" && isPersonalTracker(item)) || (command.protectedItems || []).concat((command.retrievals || []).map(function (r) { return r.item; })).some(function (wanted) { return bankStackIdentity(wanted) === bankStackIdentity(item); })) continue;
         await bankStackService().fill(slot);
         if (!character.items[slot]) {
           relocated.push({ sourceSlot: slot, item: fingerprint(item) });
@@ -5721,11 +5721,11 @@
   }
 
   function cleanoutProtected(item) {
-    return item.l || item.b || ["tracker", "supercomputer", "hpot0", "mpot0", "hpot1", "mpot1"].indexOf(item.name) >= 0;
+    return item.l || item.b || ["tracker", "supercomputer", "computer", "hpot0", "mpot0", "hpot1", "mpot1"].indexOf(item.name) >= 0;
   }
 
   function isPersonalTracker(item) {
-    return !!item && ["tracker", "supercomputer"].indexOf(item.name) >= 0;
+    return !!item && ["tracker", "supercomputer", "computer"].indexOf(item.name) >= 0;
   }
 
   async function keepTracktrixLast() {
@@ -5733,15 +5733,24 @@
         banking || bankQueued || upgrading || stocking || anniversaryBusy ||
         gatheringActive || root.__merchantActiveJob || root.__merchantInventoryTidy ||
         root.__partyUpgradePreviewInFlight || (luckyUpgradeService && luckyUpgradeService.pending())) return;
+    // Tracktrix (oder Supercomputer) ganz nach hinten, der Ancient Computer davor. Ein Tausch je Durchlauf.
     var last = (Number(character.isize) || character.items.length) - 1;
-    if (last < 0 || isPersonalTracker(character.items[last])) return;
-    var source = character.items.findIndex(isPersonalTracker);
-    if (source < 0 || typeof swap !== "function") return;
-    // Native imove swaps different items, including an occupied final cell.
-    // Wait for the authoritative inventory before dispatching another command.
-    await swap(source, last);
-    var deadline = Date.now() + 2000;
-    while (runtimeCurrent() && Date.now() < deadline && !isPersonalTracker(character.items[last])) await sleep(50);
+    var names = [["tracker", "supercomputer"], ["computer"]].filter(function (group) {
+      return character.items.some(function (item) { return item && group.indexOf(item.name) >= 0; });
+    });
+    for (var pin = 0; pin < names.length; pin++) {
+      var target = last - pin, group = names[pin];
+      var wanted = function (item) { return !!item && group.indexOf(item.name) >= 0; };
+      if (target < 0 || wanted(character.items[target])) continue;
+      var source = character.items.findIndex(wanted);
+      if (source < 0 || typeof swap !== "function") return;
+      // Native imove swaps different items, including an occupied final cell.
+      // Wait for the authoritative inventory before dispatching another command.
+      await swap(source, target);
+      var deadline = Date.now() + 2000;
+      while (runtimeCurrent() && Date.now() < deadline && !wanted(character.items[target])) await sleep(50);
+      return;
+    }
   }
 
   function cleanoutPriority(entry) {
@@ -6150,6 +6159,13 @@
     } });
   }
 
+  function computerReach() {
+    // Mit Computer bedient der Server NPCs von ueberall (kaufen, verkaufen, upgraden, craften, tauschen), nur nicht aus der Bank.
+    return !String(character.map).startsWith("bank") && (character.items || []).some(function (item) {
+      return !!item && (item.name === "computer" || item.name === "supercomputer");
+    });
+  }
+
   async function merchantVisitBank(command, activity) {
     await merchantOperationStage(command, command.operationStage === "storing" ? "storing" : "retrieving");
     await closeMerchantStandForTravel();
@@ -6337,7 +6353,7 @@
       if (!seller || !G.items[purchase.name]) { activity.push({ level: "error", message: "No seller for " + (purchase && purchase.name) }); continue; }
       var purchasePrice = G.items[purchase.name].g || 0;
       if (character.gold < purchasePrice) { await merchantVisitBank(command, activity); await withdrawMerchantCash(Math.min(purchasePrice - character.gold, Number(character.bank && character.bank.gold) || 0), command); }
-      await smart_move(find_npc(seller)); await buyConfirmed(purchase.name, 1);
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller)); await buyConfirmed(purchase.name, 1);
       var purchasedSlot = character.items.findIndex(function (item, index) { return !used[index] && item && item.name === purchase.name && (item.level || 0) === 0; });
       if (purchasedSlot >= 0) { used[purchasedSlot] = true; returns.push(purchasedSlot); }
     }
@@ -6373,7 +6389,7 @@
           await ensureOwnedItemQuantity(scrollName, refillNeeds[scrollName] || 1, command, activity);
           scrollSlot = findInventoryItemByName(scrollName);
         }
-        await smart_move(find_npc("newupgrade"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
         // Scroll procurement and travel can outlive a rule edit.
         offeringAttempt = await prepareUpgradeOffering(command, mark, slot, activity);
         if (offeringAttempt && offeringAttempt.waiting) break;
@@ -6428,7 +6444,7 @@
         await ensureOwnedItemQuantity(cscroll, 1, command, activity);
         cscrollSlot = findInventoryItemByName(cscroll);
       }
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       try {
         await compoundConfirmed(slots[0], slots[1], slots[2], cscrollSlot);
         var resultSlot = sameItem(character.items[slots[0]], {
@@ -6492,7 +6508,7 @@
             continue;
           }
           await merchantOperationStage(command, "processing");
-          await smart_move(find_npc("newupgrade"));
+          if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
           await refreshCompoundProtection(command);
           candidates = compoundInventorySlots(command, autoMark.name, level);
           if (candidates.length < 3) continue;
@@ -6659,7 +6675,7 @@
         throw new Error("Insufficient bank gold for " + missing + " × " + name);
       await withdrawMerchantCash(shortfall, command);
     }
-    await smart_move(find_npc("scrolls"));
+    if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
     await buyConfirmed(name, missing);
     return itemAvailability(name);
   }
@@ -6690,7 +6706,7 @@
       await withdrawMerchantCash(neededGold, command);
     }
     if (names.some(function (name) { return missing[name] > 0; })) {
-      await smart_move(find_npc("scrolls"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
       for (var buyIndex = 0; buyIndex < names.length; buyIndex += 1)
         if (missing[names[buyIndex]] > 0) await buyConfirmed(names[buyIndex], missing[names[buyIndex]]);
     }
@@ -6743,7 +6759,7 @@
       }
     }
     if (names.some(function (name) { return purchasableStatScrolls[name] && itemAvailability(name).onPlayer < needs[name]; }))
-      await smart_move(find_npc("scrolls"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("scrolls"));
     for (var b = 0; b < names.length; b += 1) {
       if (!purchasableStatScrolls[names[b]]) continue;
       var buyCount = Math.max(0, needs[names[b]] - itemAvailability(names[b]).onPlayer);
@@ -6774,7 +6790,7 @@
         continue;
       }
       try {
-        await smart_move(find_npc("newupgrade"));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
         await upgrade(itemSlot, scrollSlot);
         var appliedDeadline=Date.now()+2500;
         while ((!character.items[itemSlot] || character.items[itemSlot].stat_type!==mark.statType) && Date.now()<appliedDeadline) await sleep(100);
@@ -6832,7 +6848,7 @@
     try {
       // Travel while fully equipped. At the shrine, expose only one piece at a
       // time and put it straight back on before touching the next one.
-      await smart_move(find_npc("newupgrade"));
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc("newupgrade"));
       for (var i = 0; i < (command.items || []).length; i += 1) {
         var mark = command.items[i];
         if (!mark || typeof mark.slot !== "string" || !sameItemState(character.slots[mark.slot], mark.item)) {
@@ -7079,7 +7095,7 @@
             var buyQuantity = Math.max(0, needed - inventoryQuantity(supply.item));
             if (character.gold >= G.items[supply.item].g * buyQuantity) {
               if (buyQuantity) {
-                await smart_move(find_npc(seller));
+                if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
                 await buyConfirmed(supply.item, buyQuantity);
               }
               deliveries.push({ name: supply.item, quantity: needed });
@@ -8342,7 +8358,7 @@
             throw new Error("Crafting material is unavailable: " + material[1] + " +" + (material[2] || 0));
         });
         await checkpoint({ phase: "crafting", craftIndex: craftIndex, crafted: startingCraft });
-        await commerceMove(craftNpc);
+        if (typeof computerReach !== "function" || !computerReach()) await commerceMove(craftNpc);
         if (craftRecipe.quest) activity.push({ level: "info", message: "Visited " +
           ((G.npcs[craftProvider] && G.npcs[craftProvider].name) || craftProvider) +
           " for required recipe " + craftLine.id });
@@ -8497,7 +8513,7 @@
           if (exactInventoryQuantity(pendingLine.id, pendingLine.level) < pendingRequired)
             throw new Error("Exchange inventory changed before travel: " + pendingLine.id);
         }
-        await smart_move(find_npc(line.reward ? itemDefinition.npc || line.id + "s" : exchangeNpc(line.id)));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(line.reward ? itemDefinition.npc || line.id + "s" : exchangeNpc(line.id)));
         for (var count = 0; count < Math.max(1, Number(line.quantity) || 1); count += 1) {
           // The preceding native exchange and its durable progress are settled.
           // Long jobs must also compress stock received after admission.
@@ -9256,7 +9272,7 @@
       for (var index = 0; index < needs.length; index += 1) {
         var need = needs[index], seller = itemSeller(need.supply.item);
         if (!seller) throw new Error("Could not find potion seller for " + need.supply.item);
-        await smart_move(find_npc(seller));
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move(find_npc(seller));
         await buyConfirmed(need.supply.item, need.quantity);
         activity.push({ level: "success", message: "Restocked " + need.quantity + " × " +
           (G.items[need.supply.item] && G.items[need.supply.item].name || need.supply.item) +
@@ -9338,7 +9354,7 @@
     var activity = [];
     try {
       if (character.stand) await close_stand();
-      await smart_move("craftsman");
+      if (typeof computerReach !== "function" || !computerReach()) await smart_move("craftsman");
       for (var mark of command.deconstructionMarks || []) {
         for (var unit = 0; unit < mark.quantity; unit += 1) {
           assertMerchantContinuation(command);
@@ -9355,7 +9371,7 @@
               assertMerchantContinuation(command);
               await withdrawMerchantCash(definition.cost - character.gold, command);
               if (character.gold < definition.cost) throw new Error("Insufficient gold: deconstruction needs " + definition.cost);
-              await smart_move("craftsman");
+              if (typeof computerReach !== "function" || !computerReach()) await smart_move("craftsman");
               assertMerchantContinuation(command);
               slot = findItem(mark.item);
               item = character.items[slot];
@@ -9412,7 +9428,7 @@
         if (character.items[inventorySlot].l) { blocked.push({id:mark.id,error:"Item is locked"}); continue; }
         var quantity = Math.min(Number(mark.quantity) || 1, Number(character.items[inventorySlot].q) || 1);
         // Named NPC destinations include the walkable interaction offset.
-        await smart_move("fancypots");
+        if (typeof computerReach !== "function" || !computerReach()) await smart_move("fancypots");
         inventorySlot = findItem(mark.item);
         if (inventorySlot < 0 || !sameItem(character.items[inventorySlot], mark.item))
           throw new Error("NPC-sale item moved before confirmation: " + mark.item.name);

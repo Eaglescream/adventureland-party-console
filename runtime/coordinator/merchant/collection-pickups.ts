@@ -46,7 +46,7 @@ function upgradeMarks(state: PickupState, name: string): ItemMark[] {
 function protectedEntry(state: PickupState, name: string, entry: InventoryEntry | null): boolean {
   return !entry?.item || personalTracker(entry.item) || !!entry.item.l || !!entry.item.b || manuallyReserved(state, name, entry) || itemRuleConflicts(state, entry.item).length > 0;
 }
-function personalTracker(item: Item | null | undefined): boolean { return item?.name === 'tracker' || item?.name === 'supercomputer'; }
+function personalTracker(item: Item | null | undefined): boolean { return item?.name === 'tracker' || item?.name === 'supercomputer' || item?.name === 'computer'; }
 function collectable(value: ItemMark): boolean { return !personalTracker(markedItem(value)); }
 function processing(state: PickupState, name: string): ItemMark[] {
   if (name === state.merchantCharacter || !sharedMember(state, name)) return [];
