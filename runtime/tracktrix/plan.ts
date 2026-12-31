@@ -86,6 +86,14 @@ export function rarePatch(rare: Rare[], rules: AnyObj, added: string[]): { rules
   return { rules: patch, added: keep };
 }
 
+/** Haengt der Anmarsch an einem Gegner, den die Gruppe nicht in vertretbarer Zeit umlegt? Liefert dessen Typ. */
+export function stuckOn(convoy: AnyObj | null | undefined, power: PartyPower): string | null {
+  if (!convoy || !String(convoy.label || "").startsWith("TrackTrix")) return null;
+  const dps = power.attack * power.hitsPerSecond;
+  const wall = ((convoy.huntTravel?.defenseTargets || []) as AnyObj[]).find((t) => !dps || Number(t.hp) / dps > 60);
+  return wall ? String(wall.mtype) : null;
+}
+
 export function pickTarget(plan: Plan, current: { monsterId: string; next: number } | null): Step | null {
   const same = current && plan.steps.find((s) => s.monsterId === current.monsterId && s.next === current.next);
   return same || plan.steps[0] || null;

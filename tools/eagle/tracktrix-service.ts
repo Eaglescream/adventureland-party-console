@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { buildPlan, partyPower, pickTarget, rarePatch, type Plan, type Step } from "../../runtime/tracktrix/plan.ts";
+import { buildPlan, partyPower, pickTarget, rarePatch, stuckOn, type Plan, type Step } from "../../runtime/tracktrix/plan.ts";
 import { dangerousMonsters } from "../../runtime/gear-plan/danger.ts";
 import { planMove } from "./gear-drive.ts";
 
@@ -17,7 +17,7 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
   let added: string[] = [];
   try { const saved = JSON.parse(readFileSync(file, "utf8")); enabled = saved.enabled === true; target = saved.target || null; added = Array.isArray(saved.added) ? saved.added : []; } catch { /* neu */ }
   let message = "Aus", plan: Plan = { steps: [], rare: [], risky: [], slow: [], done: 0 }, current: Step | null = null;
-  let lastSwitchAt = 0, moving = "", tries = 0;
+  let lastSwitchAt = 0, moving = "", tries = 0, stuckSince = 0;
   const unreachable = new Map<string, number>();
   const base = `http://127.0.0.1:${port}`;
   function save() {
@@ -61,6 +61,15 @@ export function createTracktrixService(_root: string, data: string, port = 3010)
       await syncRare(state, plan.rare);
       const encounter = state.rareHuntState?.encounter;
       if (encounter) { message = `Seltener Spawn: ${encounter.target?.mtype || "unterwegs"}`; return; }
+      // Unterwegs an einem Brocken haengen geblieben: abbrechen (Stadt) und dieses Ziel vorerst meiden.
+      const wall = stuckOn(state.activeConvoy, partyPower(chars));
+      if (!wall) stuckSince = 0;
+      else if (!stuckSince) stuckSince = now;
+      else if (target && now - stuckSince >= 40_000) {
+        unreachable.set(target.monsterId, now + 6 * 3600_000); target = null; stuckSince = 0; save();
+        await post("/party-api/town-party", {});
+        message = `Weg blockiert durch ${wall}: zur Stadt, Ziel vorerst ausgelassen`; return;
+      }
       current = pickTarget(plan, target);
       if (!current) { message = "Alle erreichbaren Stufen sind voll"; return; }
       const changed = !target || target.monsterId !== current.monsterId || target.next !== current.next;

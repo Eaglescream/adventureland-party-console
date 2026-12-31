@@ -38,3 +38,11 @@ test("beim Ziel bleiben, bis die Stufe voll ist, dann die naechstschnellste", as
   const after = buildPlan(monsters, { tank: { score: 10 } }, power);
   assert.equal(pickTarget(after, { monsterId: "tank", next: 10 }).monsterId, "goo");
 });
+
+test("haengt der Anmarsch an einem Brocken, wird er erkannt", async () => {
+  const { stuckOn } = await import("../../runtime/tracktrix/plan.ts");
+  const convoy = (hp, label = "TrackTrix: Pom Pom") => ({ label, huntTravel: { defenseTargets: [{ mtype: "pinkgoblin", hp }] } });
+  assert.equal(stuckOn(convoy(1_890_000), power), "pinkgoblin");
+  assert.equal(stuckOn(convoy(2000), power), null);
+  assert.equal(stuckOn(convoy(1_890_000, "monster-hunt"), power), null);
+});
