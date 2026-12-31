@@ -18001,7 +18001,12 @@
       return true;
     } catch (_) { return false; }
   }
+  // Scatter laeuft nur gegen klar unterlegene Monster: stehen bleiben statt Abstand halten.
+  function scatterHolds() {
+    return typeof farmingMode !== "undefined" && farmingMode === "scatter" && !character.cave && character.hp > character.max_hp * 0.6;
+  }
   async function kiteIfNeeded(target) {
+    if (typeof scatterHolds === "function" && scatterHolds()) return false;
     if (typeof frankyCombatActive === "function" && frankyCombatActive()) return false;
     if(typeof returnCombatActive==='function' && returnCombatActive())return false;
     var attacker = target && target.target === character.name ? target : Object.keys(parent.entities || {})
@@ -18117,7 +18122,7 @@
     if (character.ctype === "priest" && joinedEvent && eventGroupLogic(joinedEvent) && tankAnchorMove(target)) return true;
     var delta = combatDistance(target) - desiredCombatRange();
     var tolerance = Math.min(3, Math.max(0.5, Number(character.range) * 0.01));
-    if (Math.abs(delta) <= tolerance && is_in_range(target)) { eventCombatDetour=null; return false; }
+    if ((Math.abs(delta) <= tolerance || delta < 0 && typeof scatterHolds === "function" && scatterHolds()) && is_in_range(target)) { eventCombatDetour=null; return false; }
     var destination = combatApproachPoint(target);
     var dx = destination.x - character.x, dy = destination.y - character.y, length = Math.hypot(dx, dy);
     var step = Math.min(length, Math.max(1, Number(character.speed || 40) * 0.6));
